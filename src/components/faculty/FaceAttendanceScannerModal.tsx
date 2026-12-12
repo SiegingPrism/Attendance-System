@@ -14,7 +14,6 @@ import {
   generateSimulatedClassroomFaces,
   CLASSROOM_PRESETS,
   getRowTier,
-  generateDeterministicBiometricDescriptor,
 } from '../../utils/faceRecognitionEngine';
 import {
   lerpZoom,
@@ -69,6 +68,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isMirrored, setIsMirrored] = useState<boolean>(true);
   const [isScanning, setIsScanning] = useState<boolean>(true);
+  const [modelFailed, setModelFailed] = useState(false);
   const [neuralModelsReady, setNeuralModelsReady] = useState<boolean>(false);
   const [detectedFaces, setDetectedFaces] = useState<DetectedFace[]>([]);
   const [activeTargetId, setActiveTargetId] = useState<string | null>(null);
@@ -151,13 +151,6 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     ? Math.round((presentCount / enrolledStudents.length) * 100)
     : 0;
 
-  // Auto-select first student for quick face linking
-  useEffect(() => {
-    if (enrolledStudents.length > 0 && !selectedStudentToEnroll) {
-      setSelectedStudentToEnroll(enrolledStudents[0].id);
-    }
-  }, [enrolledStudents, selectedStudentToEnroll]);
-
   // Enumerate cameras
   useEffect(() => {
     if (navigator.mediaDevices?.enumerateDevices) {
@@ -174,14 +167,18 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   // Load neural models on modal open
   useEffect(() => {
     if (isOpen) {
-      loadFaceApiModels()
-        .then((ok) => setNeuralModelsReady(ok))
-        .catch(console.warn);
+      setModelFailed(false);
+      loadFaceApiModels().then(ok => {
+        setNeuralModelsReady(ok);
+        setModelFailed(!ok);
+      });
     }
   }, [isOpen]);
 
   // Start Camera Stream
+  const cameraRequest = useRef(0);
   const startCamera = useCallback(async (deviceId?: string) => {
+    const request = ++cameraRequest.current;
     setIsCameraStarting(true);
     setCameraError(null);
     try {
@@ -198,6 +195,10 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (request !== cameraRequest.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       if (videoRef.current) {
@@ -209,18 +210,21 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
         }
       }
 
+      if (request !== cameraRequest.current) return;
       setCameraActive(true);
       setCameraError(null);
     } catch (err: any) {
+      if (request !== cameraRequest.current) return;
       console.warn('Physical camera error:', err);
       setCameraError(err.message || 'Camera permission denied or camera unavailable.');
       setCameraActive(false);
     } finally {
-      setIsCameraStarting(false);
+      if (request === cameraRequest.current) setIsCameraStarting(false);
     }
   }, []);
 
   const stopCamera = useCallback(() => {
+    cameraRequest.current++;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -250,6 +254,13 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
       }
     }
   }, [isOpen, targetClass, activeSession, startAttendanceSession]);
+
+  useEffect(() => {
+    setSelectedStudentToEnroll('');
+    setDetectedFaces([]);
+    setActiveTargetId(null);
+    setLockProgress(0);
+  }, [isOpen, activeMode, selectedDeviceId, isScanning, targetClass?.id]);
 
   // Auto-start camera when modal opens in LIVE_WEBCAM mode
   useEffect(() => {
@@ -476,7 +487,9 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   useEffect(() => {
     if (!isOpen || !targetClass) return;
 
-    let timeoutId: any;
+    if (activeMode === 'LIVE_WEBCAM' && !neuralModelsReady) return;
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout>;
     let localLock = 0;
 
     const processFrame = async () => {
@@ -502,14 +515,25 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
         );
       } else if (videoRef.current && canvasRef.current && videoRef.current.readyState >= 2) {
         // 2. In Live Webcam mode, process the live hardware feed
-        faces = await analyzeVideoFrame(
-          videoRef.current,
-          canvasRef.current,
-          enrolledStudents,
-          settings.classroomDepthFactor,
-          settings.maxZoom,
-          settings.confidenceThreshold
-        );
+        try {
+          faces = await analyzeVideoFrame(
+            videoRef.current,
+            canvasRef.current,
+            enrolledStudents,
+            settings.classroomDepthFactor,
+            settings.maxZoom,
+            settings.confidenceThreshold
+          );
+        } catch (error) {
+          if (cancelled) return;
+          console.error(error);
+          setDetectedFaces([]);
+          setLockProgress(0);
+          setStatusMessage('Face analysis failed. Retrying…');
+          timeoutId = setTimeout(processFrame, 1500);
+          return;
+        }
+        if (cancelled) return;
       }
 
       // Update face state with row tiers
@@ -547,7 +571,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
           setTargetPan(pan);
 
           // Advance lock-on ring
-          localLock = Math.min(100, (target.lock_progress || lockProgress) + 34);
+          localLock = Math.min(100, (target.id === activeTargetId ? lockProgress : 0) + 34);
           setLockProgress(localLock);
 
           if (settings.soundFeedback && localLock % 60 === 0) {
@@ -570,12 +594,13 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
           // Check if there are visible unenrolled faces in frame
           const unenrolledInFrame = faces.filter((f) => !f.student_id);
           if (unenrolledInFrame.length > 0) {
+            setLockProgress(0);
             const unFace = unenrolledInFrame[0];
             setActiveTargetId(unFace.id);
             setTargetZoom(unFace.recommended_zoom);
             const pan = calculateTargetPan(unFace.bounding_box, unFace.recommended_zoom, isMirrored);
             setTargetPan(pan);
-            setStatusMessage(`Live face tracked at ${unFace.distance_meters}m. Click "Link & Verify Now" below to register.`);
+            setStatusMessage(`Live face tracked at ${unFace.distance_meters}m. Click "Link Face" below to register.`);
           } else {
             // All visible students are already marked present! Pull back to wide classroom overview
             setTargetZoom(1.0);
@@ -594,14 +619,14 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
         setTargetPan(pan);
 
         if (primary.student_id && primary.confidence >= settings.confidenceThreshold) {
-          localLock = Math.min(100, lockProgress + 40);
+          localLock = Math.min(100, (primary.id === activeTargetId ? lockProgress : 0) + 40);
           setLockProgress(localLock);
           if (localLock >= 100) {
             handleAutoMark(primary.student_id, primary.confidence, primary.distance_meters, primary.recommended_zoom);
             localLock = 0;
             setLockProgress(0);
           }
-        }
+        } else setLockProgress(0);
         setStatusMessage(`Smart Focus: Tracking at ${primary.distance_meters}m (Zoom: ${primary.recommended_zoom}x)`);
       } else {
         // MANUAL MODE: Keep manual zoom and pan settings
@@ -613,11 +638,12 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     };
 
     timeoutId = setTimeout(processFrame, 260);
-    return () => clearTimeout(timeoutId);
+    return () => { cancelled = true; clearTimeout(timeoutId); };
   }, [
     isOpen,
     targetClass,
     isScanning,
+    neuralModelsReady,
     activeMode,
     trackingMode,
     isMirrored,
@@ -630,7 +656,8 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   ]);
 
   const handleQuickEnrollLiveFace = (face: DetectedFace, studentId: string) => {
-    if (!studentId) return;
+    if (!studentId || !face.raw_descriptor || detectedFaces.length !== 1 ||
+        !enrolledStudents.some(s => s.id === studentId)) return;
     let snapshotUrl = '';
     if (videoRef.current) {
       try {
@@ -646,17 +673,11 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
         console.warn(e);
       }
     }
-    const desc = face.raw_descriptor || generateDeterministicBiometricDescriptor(`face-${studentId}`);
+    const desc = face.raw_descriptor;
     registerStudentFace(studentId, snapshotUrl, desc);
-    handleAutoMark(studentId, 0.98, face.distance_meters, face.recommended_zoom);
-    if (settings.soundFeedback) soundEffects.playSuccessChime();
-    confetti({
-      particleCount: 50,
-      spread: 60,
-      origin: { y: 0.65, x: 0.5 },
-      colors: ['#38bdf8', '#10b981', '#6366f1'],
-    });
-    setStatusMessage('Face biometric profile linked! Auto-attendance marked PRESENT!');
+    setSelectedStudentToEnroll('');
+    setDetectedFaces([]);
+    setStatusMessage('Face linked. Stay in view for verification.');
   };
 
   const handleResetSessionAttendance = () => {
@@ -778,7 +799,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
                     : cameraActive
                     ? neuralModelsReady
                       ? 'Hardware Optical Feed'
-                      : 'Initializing AI Models…'
+                      : modelFailed ? 'Model load failed. Reopen to retry.' : 'Initializing AI Models…'
                     : 'Camera Standby'}
                 </span>
               </div>
@@ -1973,7 +1994,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
               </div>
 
               {/* Quick Enroll Live Face Bar when an unenrolled face is detected in webcam */}
-              {detectedFaces.some((f) => f.status === 'UNENROLLED') && activeMode === 'LIVE_WEBCAM' && (
+              {isScanning && detectedFaces.length === 1 && detectedFaces[0].status === 'UNENROLLED' && activeMode === 'LIVE_WEBCAM' && (
                 <div
                   style={{
                     display: 'flex',
@@ -1990,7 +2011,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#e0f2fe', fontWeight: 600 }}>
                     <UserCheck size={16} color="#38bdf8" />
-                    <span>Live Face In View: Link to student to auto-mark:</span>
+                    <span>Link the visible face to a student</span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <select
@@ -2005,6 +2026,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
                         padding: '4px 8px',
                       }}
                     >
+                      <option value="">Select a student</option>
                       {enrolledStudents.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name} ({s.roll_number})
@@ -2027,7 +2049,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
                         }
                       }}
                     >
-                      <Sparkles size={13} style={{ marginRight: 3 }} /> Link & Auto-Mark Now
+                      <Sparkles size={13} style={{ marginRight: 3 }} /> Link Face
                     </button>
                   </div>
                 </div>

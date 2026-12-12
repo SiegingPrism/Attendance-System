@@ -77,7 +77,7 @@ interface AttendanceContextType {
     confidence: number,
     sessionId?: string
   ) => { success: boolean; message: string; studentName?: string; alreadyMarked?: boolean };
-  registerStudentFace: (studentId: string, photoUrl: string, descriptor?: number[]) => void;
+  registerStudentFace: (studentId: string, photoUrl: string, descriptor: number[]) => void;
   manualUpdateAttendance: (sessionId: string, studentId: string, classId: string, status: AttendanceStatus) => void;
   submitCorrectionRequest: (classId: string, subjectName: string, date: string, reason: string) => void;
   reviewCorrectionRequest: (requestId: string, status: 'APPROVED' | 'REJECTED', comment?: string) => void;
@@ -650,7 +650,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   // Biometric Face Profile Registration
-  const registerStudentFace = useCallback((studentId: string, photoUrl: string, descriptor?: number[]) => {
+  const registerStudentFace = useCallback((studentId: string, photoUrl: string, descriptor: number[]) => {
     setStudents((prev) =>
       prev.map((s) => {
         if (s.id === studentId) {
@@ -663,7 +663,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               student_id: studentId,
               enrolled_at: new Date().toISOString(),
               photo_url: photoUrl,
-              descriptor: descriptor || s.face_profile?.descriptor,
+              model: 'face-api-v1' as const,
+              descriptor,
             },
           };
         }

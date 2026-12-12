@@ -93,14 +93,14 @@ export const StudentDashboard: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '0.375rem',
-              borderColor: currentStudent.face_registered ? 'var(--green-200)' : 'var(--blue-200)',
-              background: currentStudent.face_registered ? 'var(--green-50)' : 'var(--blue-50)',
-              color: currentStudent.face_registered ? 'var(--green-700)' : 'var(--blue-700)',
+              borderColor: currentStudent.face_profile?.model === 'face-api-v1' ? 'var(--green-200)' : 'var(--blue-200)',
+              background: currentStudent.face_profile?.model === 'face-api-v1' ? 'var(--green-50)' : 'var(--blue-50)',
+              color: currentStudent.face_profile?.model === 'face-api-v1' ? 'var(--green-700)' : 'var(--blue-700)',
             }}
             onClick={() => setIsFaceEnrollOpen(true)}
           >
             <Scan size={14} />
-            {currentStudent.face_registered ? 'Face Biometrics: Enrolled ✓' : 'Register Face Biometrics'}
+            {currentStudent.face_profile?.model === 'face-api-v1' ? 'Face Biometrics: Enrolled ✓' : 'Register Face Biometrics'}
           </button>
           <button className="btn btn-secondary" onClick={() => setIsCalendarOpen(true)}>
             <Calendar size={14} /> Academic Calendar
