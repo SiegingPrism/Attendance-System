@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from ..config import settings
+from ..seed import DEMO_ADMIN_PASSWORD, DEMO_FACULTY_PASSWORD, DEMO_STUDENT_PASSWORD
 from ..db import now_iso, transaction
 from ..deps import Actor, current_actor, load_actor
 from ..security import (
@@ -14,6 +15,9 @@ from ..security import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+DEMO_PASSWORDS = {DEMO_ADMIN_PASSWORD, DEMO_FACULTY_PASSWORD, DEMO_STUDENT_PASSWORD}
 
 
 class LoginIn(BaseModel):
@@ -61,7 +65,7 @@ def login(body: LoginIn, request: Request, response: Response):
     with transaction() as conn:
         user_id = _resolve_user_id(conn, body.identifier)
         stored = conn.execute("SELECT password_hash, role FROM users WHERE id = ?", (user_id,)).fetchone() if user_id else None
-        if not stored or not verify_password(body.password, stored["password_hash"]):
+        if (settings.production and body.password in DEMO_PASSWORDS) or not stored or not verify_password(body.password, stored["password_hash"]):
             record_login_failure(key)
             raise HTTPException(401, "Incorrect ID or password.")
         if body.role and body.role != stored["role"]:
@@ -98,6 +102,8 @@ def me(actor: Actor = Depends(current_actor)):
 
 @router.post("/change-password")
 def change_password(body: ChangePasswordIn, request: Request, actor: Actor = Depends(current_actor)):
+    if settings.production and body.new_password in DEMO_PASSWORDS:
+        raise HTTPException(400, "Choose a password other than a demo password.")
     with transaction() as conn:
         stored = conn.execute("SELECT password_hash FROM users WHERE id = ?", (actor.user["id"],)).fetchone()
         if not verify_password(body.current_password, stored["password_hash"]):

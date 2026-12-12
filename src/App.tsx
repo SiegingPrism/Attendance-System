@@ -2,10 +2,11 @@ import React, { useEffect } from 'react';
 import { AttendanceProvider, useAttendance } from './context/AttendanceContext';
 import { AppRoute, useAppRouter } from './utils/router';
 import { LoginPage } from './pages/LoginPage';
-import { StudentPage } from './pages/StudentPage';
-import { FacultyPage } from './pages/FacultyPage';
-import { AdminPage } from './pages/AdminPage';
 import { ChangePasswordModal } from './components/common/ChangePasswordModal';
+
+const StudentPage = React.lazy(() => import('./pages/StudentPage').then(m => ({ default: m.StudentPage })));
+const FacultyPage = React.lazy(() => import('./pages/FacultyPage').then(m => ({ default: m.FacultyPage })));
+const AdminPage = React.lazy(() => import('./pages/AdminPage').then(m => ({ default: m.AdminPage })));
 
 const AppContent: React.FC = () => {
   const { currentRoute, navigateTo } = useAppRouter();
@@ -46,7 +47,9 @@ const AppContent: React.FC = () => {
 export default function App() {
   return (
     <AttendanceProvider>
-      <AppContent />
+      <React.Suspense fallback={<p role="status" style={{ textAlign: 'center', padding: '3rem' }}>Loading your portal…</p>}>
+        <AppContent />
+      </React.Suspense>
     </AttendanceProvider>
   );
 }

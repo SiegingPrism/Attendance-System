@@ -1,6 +1,5 @@
 -- AttendPulse schema for Supabase PostgreSQL
--- Run this in the Supabase SQL Editor (or let the backend apply it automatically
--- on startup when DATABASE_URL is configured).
+-- Apply before production startup. See DEPLOYMENT.md for access restrictions.
 
 CREATE EXTENSION IF NOT EXISTS citext;
 

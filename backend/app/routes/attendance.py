@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings
-from ..db import new_id, now_iso, row, transaction
+from ..db import new_id, now_iso, row, transaction, use_postgres
 from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
 from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
@@ -291,15 +291,18 @@ def enroll_face(student_id: str, body: FaceEnrollIn, actor: Actor = Depends(curr
     live = liveness.check_active(track)
     if not live.ok:
         raise HTTPException(400, f"Liveness check failed: {live.reason} Turn your head slowly left and right when asked.")
-    samples = facelib.consistent_samples(probes)[:MAX_FACE_SAMPLES]
+    samples = facelib.enrollment_samples(probes, MAX_FACE_SAMPLES)
     if len(samples) < 3:
         raise HTTPException(400, "The samples did not look like the same person. Make sure only you are in front of the camera.")
     with transaction() as conn:
         stu = require_student_access(conn, actor, student_id)
+        if use_postgres():
+            # Serialize the duplicate check and write across simultaneous enrollments.
+            conn.execute("SELECT pg_advisory_xact_lock(734201)")
         clash = facelib.find_duplicate(conn, student_id, samples)
         if clash:
             raise HTTPException(
-                409, f"This face is already enrolled for another student ({clash}). Each person can enroll only once."
+                409, "This face is already enrolled. Contact your administrator for help."
             )
         existing = row(conn.execute("SELECT photo_url FROM face_profiles WHERE student_id = ?", (student_id,)).fetchone())
         photo = body.photo or (existing or {}).get("photo_url")

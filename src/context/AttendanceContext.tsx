@@ -55,6 +55,7 @@ interface ServerState {
 }
 
 export interface NewStudentInput {
+  portrait?: { descriptor: number[]; consent: true };
   name: string;
   roll_number: string;
   enrollment_number?: string;

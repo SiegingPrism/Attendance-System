@@ -1,6 +1,6 @@
 # AttendPulse API
 
-FastAPI + SQLite. It stores all data, handles sign-in, signs and verifies attendance QR codes, and enforces who may see and change what. The browser measures faces (face-api.js descriptors and landmarks); the API decides who they are (`app/face.py`) and whether the head is live (`app/liveness.py`). Stored face descriptors never leave the server.
+FastAPI with PostgreSQL or local SQLite. See the [production guide](../DEPLOYMENT.md) before connecting a hosted database. It stores all data, handles sign-in, signs and verifies attendance QR codes, and enforces who may see and change what. The browser measures faces (face-api.js descriptors and landmarks); the API decides who they are (`app/face.py`) and whether the head is live (`app/liveness.py`). Stored face descriptors never leave the server.
 
 ## Run
 
@@ -45,6 +45,7 @@ On first start it creates `data/attendpulse.db` and fills it with demo data (acc
 | `GET /api/state` | Everything the signed-in user may see |
 | `POST /api/sessions` · `POST /api/sessions/{id}/close` · `GET /api/sessions/{id}/qr` | Lecture sessions and the live QR |
 | `POST /api/attendance/qr` | Student check-in with a scanned code (+ location if required) |
+| `POST /api/students/{id}/portrait` | Admin-only enrollment from one template and consent confirmation. Also accepted as optional `portrait` in student creation. |
 | `POST /api/classes/{id}/identify` · `POST /api/sessions/{id}/face-mark` · `PUT/DELETE /api/students/{id}/face` | Face recognition: identify descriptors, mark after identity + head-turn check, enroll with a both-ways head turn |
 | `PUT /api/records` · `POST /api/roll-call` | Manual marks |
 | `/api/corrections`, `/api/leaves`, `/api/announcements`, `/api/events`, `/api/extra-classes` | Requests and calendar |

@@ -9,6 +9,7 @@ _tmp = tempfile.mkdtemp()
 os.environ["DATA_DIR"] = _tmp
 os.environ["DATABASE_PATH"] = os.path.join(_tmp, "test.db")
 os.environ["DATABASE_URL"] = ""
+os.environ["APP_ENV"] = "test"
 sys.path.insert(0, os.path.dirname(__file__))
 
 import pytest  # noqa: E402

@@ -56,6 +56,8 @@ def to_array(descriptors: list[list[float]]) -> np.ndarray:
     arr = np.asarray(descriptors, dtype=np.float32)
     if arr.ndim != 2 or arr.shape[1] != DESCRIPTOR_LEN or not np.isfinite(arr).all():
         raise ValueError("Each face descriptor must be 128 finite numbers.")
+    if np.any(~arr.any(axis=1)):
+        raise ValueError("Face descriptors cannot be empty vectors.")
     return arr
 
 
@@ -140,6 +142,16 @@ def consistent_samples(samples: np.ndarray) -> np.ndarray:
     pair = np.linalg.norm(samples[:, None, :] - samples[None, :, :], axis=2)
     medoid = samples[int(pair.sum(axis=1).argmin())]
     return samples[np.linalg.norm(samples - medoid, axis=1) <= ENROLL_CONSISTENCY]
+
+
+def enrollment_samples(probes: np.ndarray, limit: int) -> np.ndarray:
+    """Require a consistent majority and cover the whole turn instead of the first burst."""
+    samples = consistent_samples(probes)
+    if len(samples) * 2 <= len(probes):
+        return samples[:0]
+    if len(samples) <= limit:
+        return samples
+    return samples[np.linspace(0, len(samples) - 1, limit, dtype=int)]
 
 
 def find_duplicate(conn: sqlite3.Connection, student_id: str, samples: np.ndarray) -> str | None:

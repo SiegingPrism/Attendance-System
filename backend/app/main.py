@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import settings
+from .config import settings, validate_environment
 from .db import init_schema, transaction, use_postgres
 from .routes import academic, attendance, auth, management, state
 from .seed import is_empty, seed_database
@@ -17,6 +17,13 @@ from .seed import is_empty, seed_database
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    validate_environment()
+    if settings.production:
+        # Production uses separately provisioned tables and a restricted runtime role.
+        with transaction(write=False) as conn:
+            conn.execute("SELECT id FROM users LIMIT 1")
+        yield
+        return
     init_schema()
     with transaction() as conn:
         if is_empty(conn):
@@ -45,8 +52,24 @@ async def validation_error(_: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": f"{field}: {msg}"})
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["X-Frame-Options"] = "DENY"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.get("/api/health")
 def health():
+    try:
+        with transaction(write=False) as conn:
+            conn.execute("SELECT id FROM records LIMIT 1")
+    except Exception:
+        raise HTTPException(503, "Database unavailable") from None
     return {
         "status": "ONLINE",
         "service": "AttendPulse API",

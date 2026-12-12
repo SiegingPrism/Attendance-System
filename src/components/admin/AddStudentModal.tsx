@@ -1,3 +1,4 @@
+import { PortraitField, type PortraitState } from './PortraitField';
 import React, { useState, useEffect } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { X, UserPlus, GraduationCap, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -17,6 +18,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
 }) => {
   const { departments, classes, subjects, students, addStudent } = useAttendance();
 
+  const [photo, setPhoto] = useState<PortraitState>(null);
   const [name, setName] = useState('');
   const [rollNumber, setRollNumber] = useState('');
   const [enrollmentNumber, setEnrollmentNumber] = useState('');
@@ -40,6 +42,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
   if (!isOpen) return null;
 
   const close = () => {
+    if (isSubmitting) return;
     setIssued(null);
     setError(null);
     onClose();
@@ -100,11 +103,13 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
       return;
     }
 
+    if (isSubmitting || (photo && !photo.consent)) return;
     setIsSubmitting(true);
 
     try {
       const { student, tempPassword } = await addStudent({
         name: cleanName,
+        portrait: photo?.consent ? { descriptor: photo.descriptor, consent: true } : undefined,
         roll_number: cleanRoll,
         enrollment_number: enrollmentNumber.trim() || undefined,
         email: email.trim() || undefined,
@@ -114,6 +119,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
       });
 
       setIsSubmitting(false);
+      setPhoto(null);
       setName('');
       setRollNumber('');
       setEnrollmentNumber('');
@@ -156,7 +162,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
               </p>
             </div>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={onClose}>
+          <button className="btn btn-ghost btn-sm" onClick={close}>
             <X size={16} />
           </button>
         </div>
@@ -167,10 +173,11 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
             {error && (
               <div className="alert alert-danger" style={{ padding: '0.65rem 0.875rem' }}>
                 <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                <span>{error}</span>
+                <span role="alert">{error}</span>
               </div>
             )}
 
+            <PortraitField optional value={photo} onChange={v => { setPhoto(v); setError(null); }} disabled={isSubmitting} />
             {/* Name and Roll Number */}
             <div className="grid-2" style={{ gap: '0.75rem' }}>
               <div className="form-group" style={{ margin: 0 }}>
@@ -313,12 +320,12 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
 
           {/* Modal Footer */}
           <div className="modal-foot">
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isSubmitting}>
+            <button type="button" className="btn btn-secondary" onClick={close} disabled={isSubmitting}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+            <button type="submit" className="btn btn-primary" disabled={isSubmitting || (!!photo && !photo.consent)}>
               <UserPlus size={14} />
-              {isSubmitting ? 'Registering Student…' : 'Register Student'}
+              {isSubmitting ? 'Registering Student…' : photo ? 'Register & enroll face' : 'Register Student'}
             </button>
           </div>
         </form>
