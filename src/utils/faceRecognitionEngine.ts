@@ -63,6 +63,7 @@ export interface DetectOptions {
 // face-api + TensorFlow.js are ~1.3 MB, so they are only downloaded when a
 // face feature is first used.
 let loadPromise: Promise<FaceApi> | null = null;
+let ssdPromise: Promise<void> | null = null;
 let loaded: FaceApi | null = null;
 
 // The bundled tfjs types don't expose these, but the runtime does.
@@ -74,8 +75,8 @@ function modelUrl(): string {
   return `${prefix.replace(/\/+$/, '')}/models`;
 }
 
-/** Loads face-api and its detector, landmark and recognition networks once. Rejects if they can't be loaded. */
-export function loadFaceModels(): Promise<FaceApi> {
+/** Loads face-api and its fast detector, landmark and recognition networks once. Rejects if they can't be loaded. */
+export function loadFaceModels(detector: DetectorKind = 'fast'): Promise<FaceApi> {
   if (!loadPromise) {
     loadPromise = (async () => {
       const faceapi = await import('@vladmandic/face-api');
@@ -83,7 +84,6 @@ export function loadFaceModels(): Promise<FaceApi> {
       const url = modelUrl();
       await Promise.all([
         faceapi.nets.tinyFaceDetector.loadFromUri(url),
-        faceapi.nets.ssdMobilenetv1.loadFromUri(url),
         faceapi.nets.faceLandmark68Net.loadFromUri(url),
         faceapi.nets.faceRecognitionNet.loadFromUri(url),
       ]);
@@ -94,30 +94,43 @@ export function loadFaceModels(): Promise<FaceApi> {
       throw new Error(`Face recognition models could not be loaded (${err instanceof Error ? err.message : err}).`);
     });
   }
+  if (detector === 'accurate') {
+    return loadPromise.then(async (faceapi) => {
+      if (!ssdPromise) {
+        ssdPromise = faceapi.nets.ssdMobilenetv1.loadFromUri(modelUrl()).catch((err) => {
+          ssdPromise = null;
+          throw err;
+        });
+      }
+      await ssdPromise;
+      return faceapi;
+    });
+  }
   return loadPromise;
 }
 
 let warmPromise: Promise<void> | null = null;
 
 /**
- * Runs every network once on a blank frame. The first real inference otherwise
- * stalls for seconds (GPU shader compilation), which would eat into the user's
- * enrollment steps or delay the first classroom frame.
+ * Runs the active networks once on a small blank frame so WebGL shaders compile
+ * up front without stalling the first real camera frame.
  */
-export function warmUpFaceModels(): Promise<void> {
+export function warmUpFaceModels(detector: DetectorKind = 'fast'): Promise<void> {
   if (!warmPromise) {
     warmPromise = (async () => {
-      const faceapi = await loadFaceModels();
+      const faceapi = await loadFaceModels(detector);
       const c = document.createElement('canvas');
-      c.width = 320;
-      c.height = 240;
+      c.width = 160;
+      c.height = 120;
       const ctx = c.getContext('2d');
       if (ctx) {
         ctx.fillStyle = '#888';
         ctx.fillRect(0, 0, c.width, c.height);
       }
-      await faceapi.detectAllFaces(c, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 })).withFaceLandmarks().withFaceDescriptors();
-      await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 416 })).withFaceLandmarks();
+      if (detector === 'accurate') {
+        await faceapi.detectAllFaces(c, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 })).withFaceLandmarks().withFaceDescriptors();
+      }
+      await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 320 })).withFaceLandmarks();
       // Descriptor + landmark nets only run when a face is found, so run them directly too.
       await faceapi.computeFaceDescriptor(c);
       await faceapi.detectFaceLandmarks(c);
@@ -183,7 +196,7 @@ function detectorOptions(faceapi: FaceApi, opts: DetectOptions) {
 
 /** Detects every face in the frame with landmarks, head pose and (optionally) its descriptor. */
 export async function detectFaces(input: FaceInput, opts: DetectOptions = {}): Promise<FaceObservation[]> {
-  const faceapi = await loadFaceModels();
+  const faceapi = await loadFaceModels(opts.detector);
   const withLandmarks = faceapi.detectAllFaces(input, detectorOptions(faceapi, opts)).withFaceLandmarks();
   const results =
     opts.withDescriptors === false

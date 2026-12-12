@@ -54,7 +54,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     try {
       stopCamera();
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
       streamRef.current = stream;
@@ -143,12 +143,18 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     if (!streamRef.current) void startCamera();
   };
 
-  const busy = phase === 'loading' || phase === 'capturing' || phase === 'saving';
+  const handleCancel = () => {
+    abortRef.current?.abort();
+    stopCamera();
+    onClose();
+  };
+
+  const saving = phase === 'saving';
   const stepIndex = progress ? STEP_LABELS.findIndex((s) => s.key === progress.step) : -1;
   const turning = progress?.step === 'turn-first' || progress?.step === 'turn-second';
 
   return (
-    <div className="modal-overlay" onClick={busy ? undefined : onClose} style={{ zIndex: 300 }}>
+    <div className="modal-overlay" onClick={saving ? undefined : handleCancel} style={{ zIndex: 300 }}>
       <div className="modal-content" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
@@ -175,7 +181,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               </div>
             </div>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy} aria-label="Close">
+          <button className="btn btn-ghost btn-sm" onClick={handleCancel} disabled={saving} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -317,7 +323,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
                   <RefreshCw size={14} /> Retake
                 </button>
               )}
-              <button className="btn btn-secondary" onClick={onClose} disabled={busy}>
+              <button className="btn btn-secondary" onClick={handleCancel} disabled={saving}>
                 Cancel
               </button>
               {phase === 'review' || phase === 'saving' ? (

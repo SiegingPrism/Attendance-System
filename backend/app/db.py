@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import re
 import sqlite3
 import uuid
@@ -241,19 +242,37 @@ def _translate_sql(sql: str) -> str:
         out = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", out, flags=re.IGNORECASE)
         out = f"{out.rstrip().rstrip(';')} ON CONFLICT DO NOTHING"
 
-    # Replace ? placeholders outside single-quoted string literals with %s.
+    # Replace ? placeholders and :named parameters outside single-quoted string literals.
     result: list[str] = []
     in_quote = False
     i = 0
-    while i < len(out):
+    n = len(out)
+    while i < n:
         ch = out[i]
         if ch == "'":
-            if in_quote and i + 1 < len(out) and out[i + 1] == "'":
+            if in_quote and i + 1 < n and out[i + 1] == "'":
                 result.append("''")
                 i += 2
                 continue
             in_quote = not in_quote
             result.append(ch)
+        elif not in_quote and ch == ":" and i + 1 < n and out[i + 1] == ":":
+            result.append("::")
+            i += 2
+            continue
+        elif (
+            not in_quote
+            and ch == ":"
+            and i + 1 < n
+            and (out[i + 1].isalpha() or out[i + 1] == "_")
+            and (i == 0 or not (out[i - 1].isalnum() or out[i - 1] == "_" or out[i - 1] == ":"))
+        ):
+            j = i + 1
+            while j < n and (out[j].isalnum() or out[j] == "_"):
+                j += 1
+            result.append(f"%({out[i + 1:j]})s")
+            i = j
+            continue
         elif ch == "?" and not in_quote:
             result.append("%s")
         else:
@@ -282,34 +301,76 @@ def _pg_row_factory(cursor: Any) -> Any:
     return make_row
 
 
+_PG_POOL: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=8)
+
+
 class _PgConnection:
-    """Thin wrapper over psycopg.Connection matching the sqlite3.Connection API used here."""
+    """Thin wrapper over a pooled psycopg.Connection matching sqlite3.Connection."""
 
     def __init__(self, conn: Any) -> None:
         self._conn = conn
+        self._broken = False
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any:
-        return self._conn.execute(_translate_sql(sql), params)
+        try:
+            return self._conn.execute(_translate_sql(sql), params)
+        except Exception as exc:
+            if psycopg is not None and isinstance(exc, psycopg.OperationalError):
+                self._broken = True
+            raise
 
     def executemany(self, sql: str, seq_of_params: Any) -> Any:
-        with self._conn.cursor() as cur:
-            cur.executemany(_translate_sql(sql), seq_of_params)
-            return cur
+        try:
+            with self._conn.cursor() as cur:
+                cur.executemany(_translate_sql(sql), seq_of_params)
+                return cur
+        except Exception as exc:
+            if psycopg is not None and isinstance(exc, psycopg.OperationalError):
+                self._broken = True
+            raise
 
     def commit(self) -> None:
         self._conn.commit()
 
     def rollback(self) -> None:
-        self._conn.rollback()
+        if not self._conn.closed:
+            self._conn.rollback()
 
     def close(self) -> None:
-        self._conn.close()
+        conn = self._conn
+        if conn is None:
+            return
+        self._conn = None
+        if self._broken or conn.closed:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
+        try:
+            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                conn.rollback()
+            _PG_POOL.put_nowait(conn)
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def connect() -> Any:
     if use_postgres():
         if psycopg is None:
             raise RuntimeError("psycopg[binary] is required when DATABASE_URL is set. Run: pip install -r backend/requirements.txt")
+        while True:
+            try:
+                pooled = _PG_POOL.get_nowait()
+            except queue.Empty:
+                pooled = None
+            if pooled is None:
+                break
+            if not pooled.closed:
+                return _PgConnection(pooled)
         return _PgConnection(psycopg.connect(settings.database_url, row_factory=_pg_row_factory, connect_timeout=10))
     conn = sqlite3.connect(settings.db_path, timeout=15, isolation_level=None)
     conn.row_factory = sqlite3.Row
