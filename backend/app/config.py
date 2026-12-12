@@ -10,8 +10,16 @@ import os
 import secrets
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - optional when python-dotenv is not installed
+    load_dotenv = None
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_DIR = BACKEND_DIR.parent
+if load_dotenv is not None:
+    load_dotenv(BACKEND_DIR / ".env")
+    load_dotenv(PROJECT_DIR / ".env.local")
 DATA_DIR = Path(os.environ.get("DATA_DIR", BACKEND_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -35,6 +43,9 @@ def _load_secret() -> str:
 
 class Settings:
     db_path: str = os.environ.get("DATABASE_PATH", str(DATA_DIR / "attendpulse.db"))
+    database_url: str | None = os.environ.get("DATABASE_URL") or None
+    supabase_url: str | None = os.environ.get("SUPABASE_URL") or None
+    supabase_key: str | None = os.environ.get("SUPABASE_KEY") or None
     secret: str = _load_secret()
 
     # Auth

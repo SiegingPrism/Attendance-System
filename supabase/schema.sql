@@ -1,0 +1,203 @@
+-- AttendPulse schema for Supabase PostgreSQL
+-- Run this in the Supabase SQL Editor (or let the backend apply it automatically
+-- on startup when DATABASE_URL is configured).
+
+CREATE EXTENSION IF NOT EXISTS citext;
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email CITEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN')),
+    avatar TEXT,
+    password_hash TEXT NOT NULL,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS departments (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS subjects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code TEXT NOT NULL,
+    credits INTEGER NOT NULL DEFAULT 3,
+    department_id TEXT,
+    semester INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS faculty (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    department_id TEXT,
+    employee_id CITEXT NOT NULL UNIQUE,
+    designation TEXT NOT NULL DEFAULT 'Assistant Professor',
+    avatar TEXT
+);
+
+CREATE TABLE IF NOT EXISTS students (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    roll_number TEXT NOT NULL,
+    enrollment_number CITEXT NOT NULL UNIQUE,
+    department_id TEXT,
+    semester INTEGER NOT NULL,
+    division TEXT NOT NULL,
+    avatar TEXT
+);
+
+-- Face embeddings: one row per student, several 128-D samples each.
+CREATE TABLE IF NOT EXISTS face_profiles (
+    student_id TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+    enrolled_at TEXT NOT NULL,
+    enrolled_by TEXT,
+    photo_url TEXT,
+    descriptors TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS classes (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    faculty_id TEXT NOT NULL DEFAULT '',
+    semester INTEGER NOT NULL,
+    division TEXT NOT NULL,
+    room TEXT NOT NULL DEFAULT '',
+    schedule_time TEXT NOT NULL DEFAULT '',
+    day_of_week TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS enrollments (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    UNIQUE (student_id, class_id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    faculty_id TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT,
+    status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'CLOSED')),
+    topic TEXT,
+    mode TEXT NOT NULL DEFAULT 'QR',
+    require_location INTEGER NOT NULL DEFAULT 0,
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    radius_m INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS records (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('PRESENT', 'ABSENT', 'LATE', 'EXCUSED')),
+    marked_at TEXT NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('QR', 'MANUAL', 'FACE')),
+    confidence DOUBLE PRECISION,
+    marked_by TEXT,
+    face_distance DOUBLE PRECISION,
+    liveness TEXT,
+    UNIQUE (session_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_records_student ON records(student_id);
+CREATE INDEX IF NOT EXISTS idx_records_class ON records(class_id);
+
+CREATE TABLE IF NOT EXISTS correction_requests (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    student_name TEXT NOT NULL,
+    roll_number TEXT NOT NULL,
+    session_id TEXT,
+    class_id TEXT NOT NULL,
+    subject_name TEXT NOT NULL,
+    date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    faculty_comment TEXT,
+    reviewed_by TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS leave_applications (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    student_name TEXT NOT NULL,
+    roll_number TEXT NOT NULL,
+    leave_type TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    document_name TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    faculty_comment TEXT,
+    reviewed_by TEXT,
+    applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS academic_events (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    type TEXT NOT NULL,
+    affects_attendance INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS extra_classes (
+    id TEXT PRIMARY KEY,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    faculty_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    room TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    is_conducted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS announcements (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    author TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL
+);

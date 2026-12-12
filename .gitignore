@@ -34,3 +34,5 @@ backend/.venv/
 # AttendPulse database, secret key and other runtime data
 backend/data/
 .pytest_cache/
+.env
+backend/.env

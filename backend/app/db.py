@@ -1,14 +1,22 @@
-"""SQLite storage: schema, connections and small row helpers."""
+"""Database storage: SQLite (default local) and PostgreSQL / Supabase support."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator
 
-from .config import settings
+from .config import PROJECT_DIR, settings
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:  # pragma: no cover - optional until psycopg[binary] is installed
+    psycopg = None  # type: ignore[assignment]
+    dict_row = None  # type: ignore[assignment]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -221,7 +229,88 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:12]}"
 
 
-def connect() -> sqlite3.Connection:
+def use_postgres() -> bool:
+    url = settings.database_url or ""
+    return url.startswith("postgres://") or url.startswith("postgresql://")
+
+
+def _translate_sql(sql: str) -> str:
+    """Adapt SQLite-flavored SQL statements for PostgreSQL/Supabase."""
+    out = re.sub(r"\s+COLLATE\s+NOCASE\b", "", sql, flags=re.IGNORECASE)
+    if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", out, flags=re.IGNORECASE):
+        out = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", out, flags=re.IGNORECASE)
+        out = f"{out.rstrip().rstrip(';')} ON CONFLICT DO NOTHING"
+
+    # Replace ? placeholders outside single-quoted string literals with %s.
+    result: list[str] = []
+    in_quote = False
+    i = 0
+    while i < len(out):
+        ch = out[i]
+        if ch == "'":
+            if in_quote and i + 1 < len(out) and out[i + 1] == "'":
+                result.append("''")
+                i += 2
+                continue
+            in_quote = not in_quote
+            result.append(ch)
+        elif ch == "?" and not in_quote:
+            result.append("%s")
+        else:
+            result.append(ch)
+        i += 1
+    return "".join(result)
+
+
+class _PgRow(dict):
+    """dict subclass that also supports positional indexing like sqlite3.Row."""
+
+    def __getitem__(self, key: str | int) -> Any:
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def _pg_row_factory(cursor: Any) -> Any:
+    if cursor.description is None:
+        return lambda values: values
+    cols = [d.name for d in cursor.description]
+
+    def make_row(values: tuple[Any, ...]) -> _PgRow:
+        return _PgRow(zip(cols, values))
+
+    return make_row
+
+
+class _PgConnection:
+    """Thin wrapper over psycopg.Connection matching the sqlite3.Connection API used here."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any:
+        return self._conn.execute(_translate_sql(sql), params)
+
+    def executemany(self, sql: str, seq_of_params: Any) -> Any:
+        with self._conn.cursor() as cur:
+            cur.executemany(_translate_sql(sql), seq_of_params)
+            return cur
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def connect() -> Any:
+    if use_postgres():
+        if psycopg is None:
+            raise RuntimeError("psycopg[binary] is required when DATABASE_URL is set. Run: pip install -r backend/requirements.txt")
+        return _PgConnection(psycopg.connect(settings.database_url, row_factory=_pg_row_factory, connect_timeout=10))
     conn = sqlite3.connect(settings.db_path, timeout=15, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -231,9 +320,20 @@ def connect() -> sqlite3.Connection:
 
 
 @contextmanager
-def transaction(write: bool = True) -> Iterator[sqlite3.Connection]:
+def transaction(write: bool = True) -> Iterator[Any]:
     """Open a connection; for writes take the lock up front so check-then-insert is atomic."""
     conn = connect()
+    if use_postgres():
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
     try:
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield conn
@@ -252,6 +352,16 @@ _ADDED_COLUMNS = {
 
 
 def init_schema() -> None:
+    if use_postgres():
+        schema_path = PROJECT_DIR / "supabase" / "schema.sql"
+        ddl = schema_path.read_text(encoding="utf-8")
+        with transaction(write=True) as conn:
+            for stmt in ddl.split(";"):
+                stmt = stmt.strip()
+                if stmt:
+                    conn._conn.execute(stmt)
+        return
+
     conn = connect()
     try:
         conn.executescript(SCHEMA)
