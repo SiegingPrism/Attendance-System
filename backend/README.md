@@ -45,6 +45,7 @@ On first start it creates `data/attendpulse.db` and fills it with demo data (acc
 | `GET /api/state` | Everything the signed-in user may see |
 | `POST /api/sessions` · `POST /api/sessions/{id}/close` · `GET /api/sessions/{id}/qr` | Lecture sessions and the live QR |
 | `POST /api/attendance/qr` | Student check-in with a scanned code (+ location if required) |
+| `POST /api/students/{id}/portrait` | Admin-only enrollment from one template and consent confirmation. Also accepted as optional `portrait` in student creation. |
 | `POST /api/classes/{id}/identify` · `POST /api/sessions/{id}/face-mark` · `PUT/DELETE /api/students/{id}/face` | Face recognition: identify descriptors, mark after identity + head-turn check, enroll with a both-ways head turn |
 | `PUT /api/records` · `POST /api/roll-call` | Manual marks |
 | `/api/corrections`, `/api/leaves`, `/api/announcements`, `/api/events`, `/api/extra-classes` | Requests and calendar |

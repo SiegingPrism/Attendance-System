@@ -13,6 +13,7 @@ import { ImportStudentsModal } from './ImportStudentsModal';
 import { DefaulterNoticeModal } from './DefaulterNoticeModal';
 import { DetentionListModal } from './DetentionListModal';
 import { DispatchWarningModal } from './DispatchWarningModal';
+import { PortraitModal } from './PortraitField';
 import { AddStudentModal } from './AddStudentModal';
 import { AddFacultyModal } from './AddFacultyModal';
 import { AdminClassTimetableModal } from './AdminClassTimetableModal';
@@ -44,6 +45,7 @@ export const AdminDashboard: React.FC = () => {
   const [editingClass, setEditingClass] = useState<CollegeClass | null>(null);
   const [preselectedFacultyId, setPreselectedFacultyId] = useState<string | undefined>(undefined);
   const [isManageSubjectsOpen, setIsManageSubjectsOpen] = useState(false);
+  const [portraitStudent, setPortraitStudent] = useState<Student | null>(null);
   const [enrollingStudent, setEnrollingStudent] = useState<Student | null>(null);
 
   // Filters for Reports tab
@@ -517,7 +519,14 @@ export const AdminDashboard: React.FC = () => {
                     .map((stu) => (
                       <tr key={stu.id}>
                         <td style={{ fontWeight: 700 }}>{stu.roll_number}</td>
-                        <td style={{ fontWeight: 600 }}>{stu.name}</td>
+                        <td style={{ fontWeight: 600 }}>
+                          {stu.name}
+                          <div>
+                            {stu.face_registered ? <small style={{ color: 'var(--green-600)' }}>Face enrolled</small> :
+                              <button className="btn btn-ghost btn-xs" onClick={() => setPortraitStudent(stu)}
+                                style={{ color: 'var(--blue-600)', paddingLeft: 0 }}>Upload photo</button>}
+                          </div>
+                        </td>
                         <td style={{ color: 'var(--gray-500)', fontSize: '0.8125rem' }}>{stu.email}</td>
                         <td style={{ color: 'var(--gray-400)', fontSize: '0.8125rem' }}>{stu.enrollment_number}</td>
                         <td>{departments.find((d) => d.id === stu.department_id)?.name || 'Computer Engineering'}</td>
@@ -932,7 +941,9 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* Modal: Manually Add Student */}
+      {portraitStudent && <PortraitModal student={portraitStudent} onClose={() => setPortraitStudent(null)} />}
       <AddStudentModal
+        key={String(isAddStudentOpen)}
         isOpen={isAddStudentOpen}
         onClose={() => setIsAddStudentOpen(false)}
         onSuccess={(name) => {

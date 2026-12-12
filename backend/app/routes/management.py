@@ -1,12 +1,15 @@
 """Admin / faculty management of students, faculty, subjects, classes and settings."""
 from __future__ import annotations
 
+import json
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
-from ..db import new_id, now_iso, row, set_setting, transaction
+from .. import face
+from ..db import use_postgres, new_id, now_iso, row, set_setting, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles
 from ..security import generate_temp_password, hash_password
 from ..config import settings
@@ -82,11 +85,52 @@ def _create_student(conn, data: StudentIn) -> tuple[dict, str]:
     return stu, temp_password
 
 
+class PortraitIn(BaseModel):
+    descriptor: list[float] = Field(min_length=128, max_length=128)
+    consent: Literal[True]
+
+
+class RegistrationIn(StudentIn):
+    portrait: PortraitIn | None = None
+
+
+def _save_portrait(conn, actor: Actor, student_id: str, portrait: PortraitIn):
+    """Admin-only reference photo. This never verifies attendance or replaces an enrollment."""
+    try:
+        samples = face.to_array([portrait.descriptor])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if use_postgres():
+        # Share the same transaction lock as live enrollment.
+        conn.execute("SELECT pg_advisory_xact_lock(734201)")
+    if conn.execute("SELECT 1 FROM face_profiles WHERE student_id = ?", (student_id,)).fetchone():
+        raise HTTPException(409, "Already enrolled. Use live re-enrollment to update this profile.")
+    if face.find_duplicate(conn, student_id, samples):
+        raise HTTPException(409, "This face is already enrolled. Check the student record.")
+    conn.execute(
+        "INSERT INTO face_profiles(student_id, enrolled_at, enrolled_by, descriptors) VALUES (?,?,?,?)",
+        (student_id, now_iso(), actor.user["id"], json.dumps(samples.tolist())),
+    )
+
+
+@router.post("/students/{student_id}/portrait")
+def enroll_portrait(student_id: str, body: PortraitIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    with transaction() as conn:
+        if not conn.execute("SELECT id FROM students WHERE id = ?", (student_id,)).fetchone():
+            raise HTTPException(404, "Student not found.")
+        _save_portrait(conn, actor, student_id, body)
+    return {"student_id": student_id, "sample_count": 1}
+
+
 @router.post("/students")
-def add_student(body: StudentIn, actor: Actor = Depends(current_actor)):
+def add_student(body: RegistrationIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
         stu, temp_password = _create_student(conn, body)
+        if body.portrait:
+            _save_portrait(conn, actor, stu["id"], body.portrait)
+            stu["face_registered"] = True
     return {"student": stu, "temp_password": temp_password}
 
 
