@@ -232,7 +232,10 @@ def new_id(prefix: str) -> str:
 
 def use_postgres() -> bool:
     url = settings.database_url or ""
-    return url.startswith("postgres://") or url.startswith("postgresql://")
+    is_pg = url.startswith("postgres://") or url.startswith("postgresql://")
+    if settings.require_postgres and not is_pg:
+        raise RuntimeError("REQUIRE_POSTGRES=1 is set, but DATABASE_URL is missing or not a PostgreSQL URL.")
+    return is_pg
 
 
 def _translate_sql(sql: str) -> str:

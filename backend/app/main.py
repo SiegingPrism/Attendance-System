@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .db import init_schema, transaction
+from .db import init_schema, transaction, use_postgres
 from .routes import academic, attendance, auth, management, state
 from .seed import is_empty, seed_database
 
@@ -47,7 +47,12 @@ async def validation_error(_: Request, exc: RequestValidationError):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ONLINE", "service": "AttendPulse API", "version": app.version}
+    return {
+        "status": "ONLINE",
+        "service": "AttendPulse API",
+        "version": app.version,
+        "database": "postgres" if use_postgres() else "sqlite",
+    }
 
 
 for module in (auth, state, attendance, management, academic):

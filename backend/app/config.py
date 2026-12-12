@@ -44,6 +44,7 @@ def _load_secret() -> str:
 class Settings:
     db_path: str = os.environ.get("DATABASE_PATH", str(DATA_DIR / "attendpulse.db"))
     database_url: str | None = os.environ.get("DATABASE_URL") or None
+    require_postgres: bool = os.environ.get("REQUIRE_POSTGRES", "0") == "1"
     supabase_url: str | None = os.environ.get("SUPABASE_URL") or None
     supabase_key: str | None = os.environ.get("SUPABASE_KEY") or None
     secret: str = _load_secret()
