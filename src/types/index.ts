@@ -33,6 +33,7 @@ export interface Subject {
 }
 
 export interface FaceBiometricProfile {
+  model?: 'face-api-v1';
   student_id: string;
   enrolled_at: string;
   photo_url: string;

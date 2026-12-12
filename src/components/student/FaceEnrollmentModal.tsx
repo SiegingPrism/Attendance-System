@@ -18,13 +18,16 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
-  const [extractedDescriptor, setExtractedDescriptor] = useState<number[] | null>(null);
+  const [error, setError] = useState('');
+  const revision = useRef(0);
   const [isCameraStarting, setIsCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isEnrolling, setIsEnrolling] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  const cameraRequest = useRef(0);
   const startCamera = async () => {
+    const request = ++cameraRequest.current;
     setIsCameraStarting(true);
     setCameraError(null);
     try {
@@ -35,20 +38,26 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
         video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
+      if (request !== cameraRequest.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
     } catch (err: any) {
+      if (request !== cameraRequest.current) return;
       console.warn('Camera access issue:', err);
       setCameraError('Camera access unavailable. You can upload a photo instead.');
     } finally {
-      setIsCameraStarting(false);
+      if (request === cameraRequest.current) setIsCameraStarting(false);
     }
   };
 
   const stopCamera = () => {
+    cameraRequest.current++;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -62,14 +71,14 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     if (isOpen) {
       // Always reset captured photo on open to launch live camera directly
       setCapturedPhoto(null);
-      setExtractedDescriptor(null);
+      setError('');
       setSuccessMessage(null);
       startCamera();
     } else {
       stopCamera();
     }
-    return () => stopCamera();
-  }, [isOpen, currentStudent]);
+    return () => { revision.current++; stopCamera(); setIsEnrolling(false); };
+  }, [isOpen, currentStudent?.id]);
 
   // Ensure stream re-attaches to video ref if remounted (e.g. after clicking Retake)
   useEffect(() => {
@@ -84,7 +93,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   if (!isOpen || !currentStudent) return null;
 
   const captureSnapshot = async () => {
-    if (!videoRef.current) return;
+    if (!videoRef.current || videoRef.current.readyState < 2) return;
     const canvas = document.createElement('canvas');
     canvas.width = 360;
     canvas.height = 360;
@@ -102,29 +111,19 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
     setCapturedPhoto(dataUrl);
 
-    // Fast asynchronous biometric extraction (<50ms)
-    try {
-      const desc = await extractFaceDescriptorFromImage(canvas);
-      if (desc) setExtractedDescriptor(desc);
-    } catch (e) {
-      console.warn('Snapshot descriptor extraction note:', e);
-    }
+    stopCamera();
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
+      const token = revision.current;
       reader.onload = async (event) => {
-        if (event.target?.result) {
+        if (token === revision.current && event.target?.result) {
           const photoUrl = event.target.result as string;
           setCapturedPhoto(photoUrl);
-          const img = new Image();
-          img.src = photoUrl;
-          img.onload = async () => {
-            const desc = await extractFaceDescriptorFromImage(img);
-            if (desc) setExtractedDescriptor(desc);
-          };
+          stopCamera();
         }
       };
       reader.readAsDataURL(file);
@@ -135,26 +134,26 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     if (!capturedPhoto) return;
     setIsEnrolling(true);
 
+    const token = revision.current;
+    setError('');
     try {
-      let descriptor = extractedDescriptor;
-
-      if (!descriptor && videoRef.current && videoRef.current.readyState >= 2) {
-        descriptor = await extractFaceDescriptorFromImage(videoRef.current);
+      const img = new Image();
+      img.src = capturedPhoto;
+      await img.decode();
+      const descriptor = await extractFaceDescriptorFromImage(img);
+      if (token !== revision.current) return;
+      if (!descriptor) {
+        setError('Use a clear photo showing exactly one face. Retake or upload another photo.');
+        setIsEnrolling(false);
+        return;
       }
-
-      if (!descriptor && capturedPhoto) {
-        const img = new Image();
-        img.src = capturedPhoto;
-        await new Promise((res) => { img.onload = res; });
-        descriptor = await extractFaceDescriptorFromImage(img);
-      }
-
-      registerStudentFace(currentStudent.id, capturedPhoto, descriptor || undefined);
+      registerStudentFace(currentStudent.id, capturedPhoto, descriptor);
       setIsEnrolling(false);
       setSuccessMessage('Biometric facial profile registered successfully!');
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     } catch (err) {
-      console.warn('Face enrollment error:', err);
+      if (token !== revision.current) return;
+      setError(err instanceof Error ? err.message : 'Unable to read face. Please retry.');
       setIsEnrolling(false);
     }
   };
@@ -250,7 +249,9 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
                       color: '#ffffff',
                       backdropFilter: 'blur(4px)',
                     }}
+                    disabled={isEnrolling}
                     onClick={() => {
+                      setError('');
                       setCapturedPhoto(null);
                       startCamera();
                     }}
@@ -297,10 +298,11 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               )}
             </div>
 
-            {/* Snapshot Controls */}
+            {!capturedPhoto && cameraError && <p role="alert">{cameraError}</p>}
+            {error && <p role="alert">{error}</p>}
             {!capturedPhoto && (
               <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-                <button className="btn btn-primary" style={{ flex: 1 }} onClick={captureSnapshot}>
+                <button className="btn btn-primary" style={{ flex: 1 }} disabled={isCameraStarting || !!cameraError} onClick={captureSnapshot}>
                   <Camera size={15} /> Capture Photo
                 </button>
                 <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
@@ -332,7 +334,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
                 onClick={handleSaveEnrollment}
               >
                 <UserCheck size={14} />
-                {isEnrolling ? 'Hashing Features…' : 'Enroll Face Profile'}
+                {isEnrolling ? 'Checking face…' : 'Enroll Face Profile'}
               </button>
             </div>
           </>
