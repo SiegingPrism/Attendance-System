@@ -119,13 +119,17 @@ def seed_database(conn: sqlite3.Connection) -> None:
                    VALUES (?,?,?,?,?, 'CLOSED', NULL, 'QR')""",
                 (session_id, class_id, cls["faculty_id"], f"{day}T10:00:00", f"{day}T11:00:00"),
             )
+            batch = []
             for stu in enrolled:
                 present, late = _is_present(stu, n, total, aarav_present)
                 status = "LATE" if late else ("PRESENT" if present else "ABSENT")
                 method = ("MANUAL" if n % 3 == 0 else "QR") if present else "MANUAL"
-                conn.execute(
+                batch.append((f"rec-{session_id}-{stu['id']}", session_id, stu["id"], class_id,
+                              status, f"{day}T10:05:00", method))
+            if batch:
+                conn.executemany(
                     "INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method) VALUES (?,?,?,?,?,?,?)",
-                    (f"rec-{session_id}-{stu['id']}", session_id, stu["id"], class_id, status, f"{day}T10:05:00", method),
+                    batch,
                 )
 
     for r in data["correction_requests"]:

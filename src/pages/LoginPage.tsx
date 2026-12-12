@@ -9,8 +9,8 @@ import { checkHealth } from '../api/client';
 import { AppRoute } from '../utils/router';
 import { UserRole } from '../types';
 
-// Demo account shortcuts; set VITE_HIDE_DEMO_LOGINS=true for a real deployment.
-const SHOW_DEMO_LOGINS = import.meta.env.VITE_HIDE_DEMO_LOGINS !== 'true';
+// Demo account shortcuts are only available in development.
+const SHOW_DEMO_LOGINS = import.meta.env.DEV && import.meta.env.VITE_HIDE_DEMO_LOGINS !== 'true';
 
 interface LoginPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -21,6 +21,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   const [selectedRole, setSelectedRole] = useState<UserRole>('STUDENT');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showHelp, setShowHelp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -190,9 +191,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
               }}
             />
             <Server size={12} />
-            <span>
-              API server: {apiOnline === null ? 'checking…' : apiOnline ? 'online' : 'offline — start the backend (see README)'}
+            <span role="status">
+              Service {apiOnline === null ? 'checking…' : apiOnline ? 'online' : 'unavailable'}
             </span>
+            {apiOnline === false && (
+              <button type="button" style={{ color: 'inherit', background: 'transparent', border: 0, textDecoration: 'underline', cursor: 'pointer' }}
+                onClick={() => { setApiOnline(null); void checkHealth().then(setApiOnline); }}>
+                Retry
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -207,7 +214,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
           border: '1px solid rgba(255, 255, 255, 0.1)',
           borderRadius: '16px',
           boxShadow: '0 20px 50px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-          padding: '2rem',
+          padding: 'clamp(0.875rem, 4vw, 2rem)',
           position: 'relative',
           zIndex: 1,
         }}
@@ -234,14 +241,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
             return (
               <button
                 key={role}
+                aria-pressed={isActive}
                 type="button"
                 onClick={() => handleRoleTabChange(role)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '0.45rem',
-                  padding: '0.625rem 0.5rem',
+                  gap: '0.25rem',
+                  padding: '0.75rem 0.125rem',
                   borderRadius: '7px',
                   border: 'none',
                   fontSize: '0.8125rem',
@@ -277,7 +285,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
             }}
           >
             <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
-            <span>{errorMsg}</span>
+            <span role="alert">{errorMsg}</span>
           </div>
         )}
 
@@ -285,7 +293,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
         <form onSubmit={handleLoginSubmit}>
           {/* Identifier Input */}
           <div style={{ marginBottom: '1.25rem' }}>
-            <label
+            <label htmlFor="identifier"
               style={{
                 display: 'block',
                 fontSize: '0.8125rem',
@@ -316,7 +324,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
               </div>
               <input
                 type="text"
-                autoComplete="username"
+                id="identifier" autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder={
@@ -348,7 +356,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
           {/* Password Input */}
           <div style={{ marginBottom: '1.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <label
+              <label htmlFor="password"
                 style={{
                   fontSize: '0.8125rem',
                   fontWeight: 600,
@@ -357,13 +365,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
               >
                 {selectedRole === 'ADMIN' ? 'Security Passkey' : 'Password'}
               </label>
-              <span
-                style={{ fontSize: '0.75rem', color: '#60a5fa', cursor: 'help' }}
-                title="Ask the administration office to reset your password. You will get a temporary one."
-              >
+              <button type="button" aria-expanded={showHelp} onClick={() => setShowHelp(!showHelp)}
+                style={{ fontSize: '0.75rem', color: '#93c5fd', background: 'transparent', border: 0, cursor: 'pointer' }}>
                 Forgot password?
-              </span>
+              </button>
             </div>
+            {showHelp && <p role="status" style={{ color: '#cbd5e1', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
+              Contact your administration office for a temporary password.
+            </p>}
             <div style={{ position: 'relative' }}>
               <div
                 style={{
@@ -380,7 +389,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
               </div>
               <input
                 type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
+                id="password" autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"

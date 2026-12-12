@@ -1,6 +1,6 @@
 # AttendPulse API
 
-FastAPI + SQLite. It stores all data, handles sign-in, signs and verifies attendance QR codes, and enforces who may see and change what. The browser measures faces (face-api.js descriptors and landmarks); the API decides who they are (`app/face.py`) and whether the head is live (`app/liveness.py`). Stored face descriptors never leave the server.
+FastAPI with PostgreSQL or local SQLite. See the [production guide](../DEPLOYMENT.md) before connecting a hosted database. It stores all data, handles sign-in, signs and verifies attendance QR codes, and enforces who may see and change what. The browser measures faces (face-api.js descriptors and landmarks); the API decides who they are (`app/face.py`) and whether the head is live (`app/liveness.py`). Stored face descriptors never leave the server.
 
 ## Run
 

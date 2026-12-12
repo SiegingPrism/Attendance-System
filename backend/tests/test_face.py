@@ -146,7 +146,8 @@ def test_enroll_rejects_photo_and_still_face(server):
 def test_same_person_cannot_enroll_on_second_account(server, enrolled):
     s = login(server, "EN202414", "password123")
     r = s.put(f"/api/students/{OTHER_STU}/face", json={"frames": window("female", 150, 300)})
-    assert r.status_code == 409 and "Kavya" in r.json()["detail"]
+    assert r.status_code == 409
+    assert "already enrolled" in r.json()["detail"] and "Kavya" not in r.text
 
 
 def test_enrolled_descriptors_never_leave_server(server, enrolled):
@@ -204,3 +205,21 @@ def test_face_mark_flow(server, enrolled):
     few = [f for f in window("male", 200, 250) if "d" not in f][:5]
     assert fac.post(url, json={"student_id": MALE_STU, "frames": few}).json()["status"] == "NEED_FRONTAL"
     fac.post(f"/api/sessions/{sess['id']}/close")
+
+
+def test_balanced_mixed_enrollment_rejected():
+    a = np.ones((3, 128))
+    assert not len(facelib.enrollment_samples(np.vstack((a, -a)), 8))
+
+
+def test_enrollment_covers_full_capture():
+    samples = np.ones((15, 128))
+    samples[:, 0] += np.arange(15) * .01
+    chosen = facelib.enrollment_samples(samples, 8)
+    assert len(chosen) == 8
+    np.testing.assert_equal(chosen[[0, -1]], samples[[0, -1]])
+
+
+def test_zero_descriptor_rejected():
+    with pytest.raises(ValueError):
+        facelib.to_array([[0.] * 128])

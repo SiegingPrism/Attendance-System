@@ -536,8 +536,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               </div>
             </div>
 
-            {/* Demo data reset (admins only) */}
-            {currentRole === 'ADMIN' && (
+            {import.meta.env.DEV && currentRole === 'ADMIN' && (
               <button
                 className="btn-reset-demo"
                 onClick={async () => {

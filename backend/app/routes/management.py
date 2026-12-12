@@ -9,6 +9,7 @@ from pydantic import BaseModel, EmailStr, Field
 from ..db import new_id, now_iso, row, set_setting, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles
 from ..security import generate_temp_password, hash_password
+from ..config import settings
 from ..seed import seed_database, wipe
 from ..services import enroll_cohort_in_class, enroll_student_in_cohort
 
@@ -428,6 +429,8 @@ def reset_demo(actor: Actor = Depends(current_actor)):
     """Wipe everything and reload the demo data set (signs everyone out)."""
     require_roles(actor, "ADMIN")
     with transaction() as conn:
+        if settings.production:
+            raise HTTPException(403, "Demo reset is disabled in production")
         wipe(conn)
         seed_database(conn)
     return {"ok": True}

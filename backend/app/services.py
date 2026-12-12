@@ -1,7 +1,6 @@
 """Attendance business rules shared by several routes, plus row serializers."""
 from __future__ import annotations
 
-import json
 import sqlite3
 from typing import Any
 
@@ -21,7 +20,7 @@ def student_out(r: dict[str, Any], face: dict[str, Any] | None, include_face_det
                 "student_id": r["id"],
                 "enrolled_at": face["enrolled_at"],
                 "photo_url": face.get("photo_url") or "",
-                "sample_count": len(json.loads(face["descriptors"])) if face.get("descriptors") else 0,
+                "sample_count": face["sample_count"],
             }
     return out
 

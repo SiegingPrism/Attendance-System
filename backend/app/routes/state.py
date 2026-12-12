@@ -16,13 +16,16 @@ USER_COLS = "id, name, email, role, avatar, created_at"
 
 
 def _faces(conn, student_ids: list[str] | None) -> dict[str, dict]:
+    # Only the count is needed. Keep biometric vectors out of state queries.
+    expr = "json_array_length(CAST(descriptors AS json))" if use_postgres() else "json_array_length(descriptors)"
+    query = f"SELECT student_id, enrolled_at, photo_url, {expr} AS sample_count FROM face_profiles"
     if student_ids is None:
-        data = rows(conn.execute("SELECT student_id, enrolled_at, photo_url, descriptors FROM face_profiles").fetchall())
+        data = rows(conn.execute(query).fetchall())
         return {f["student_id"]: f for f in data}
     if not student_ids:
         return {}
     placeholders = ", ".join("?" for _ in student_ids)
-    sql = f"SELECT student_id, enrolled_at, photo_url, descriptors FROM face_profiles WHERE student_id IN ({placeholders})"
+    sql = query + f" WHERE student_id IN ({placeholders})"
     data = rows(conn.execute(sql, tuple(student_ids)).fetchall())
     return {f["student_id"]: f for f in data}
 

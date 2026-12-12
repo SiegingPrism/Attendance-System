@@ -7,7 +7,7 @@ It has two parts:
 | Part | Tech | What it does |
 | --- | --- | --- |
 | `src/` (frontend) | React 19, TypeScript, Vite | All screens. The browser measures faces with face-api.js. |
-| `backend/` (API) | Python, FastAPI, SQLite, numpy | Accounts and login, all data, QR signing, attendance rules, face matching and liveness checks. |
+| `backend/` (API) | Python, FastAPI, PostgreSQL or local SQLite, numpy | Accounts and login, all data, QR signing, attendance rules, face matching and liveness checks. |
 
 The browser never decides anything on its own. Every mark, approval and setting is checked and stored by the API.
 
@@ -37,7 +37,7 @@ To run it as one server instead, use `npm run build`. The API then also serves t
 | Faculty | `EMP-101` … `EMP-108` | `password123` |
 | Student | enrollment number (e.g. `EN202401`) or college email | `password123` |
 
-These are sample data only. Before real use, sign in as admin and press **Reset demo** if you want a clean slate. Then delete the demo accounts or change their passwords, set `VITE_HIDE_DEMO_LOGINS=true` when building, and see *Deploying* below. Accounts that an admin creates get a one-time temporary password and must choose a new one on first sign-in.
+Use demo accounts only in an isolated development database. Production builds hide the shortcuts. The production API refuses the published demo passwords and disables demo reset. Accounts that an admin creates get a one-time temporary password and must choose a new one on first sign-in.
 
 ---
 
@@ -118,10 +118,7 @@ src/components/     student / faculty / admin / common UI
 
 ## Deploying
 
-- Serve over **HTTPS**. Browsers only allow camera and location on HTTPS or `localhost`, so phones on the campus network need HTTPS to scan.
-- Set `APP_SECRET` (signs QR codes; otherwise a random key is kept in `backend/data/secret.key`), `COOKIE_SECURE=1`, and `CORS_ORIGINS` if the frontend is on another origin.
-- Back up `backend/data/attendpulse.db`. It holds all attendance and face data.
-- Face descriptors are biometric data. Tell students what is stored, and remove profiles of students who leave (deleting a student deletes their face profile).
+Follow the [PostgreSQL deployment guide](DEPLOYMENT.md). The development startup command can populate an empty database with sample users. Use the production launcher for real data.
 
 ## License
 

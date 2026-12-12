@@ -42,6 +42,7 @@ def _load_secret() -> str:
 
 
 class Settings:
+    production = os.getenv("APP_ENV", "development").lower() == "production"
     db_path: str = os.environ.get("DATABASE_PATH", str(DATA_DIR / "attendpulse.db"))
     database_url: str | None = os.environ.get("DATABASE_URL") or None
     supabase_url: str | None = os.environ.get("SUPABASE_URL") or None
@@ -81,3 +82,14 @@ class Settings:
 
 
 settings = Settings()
+
+
+def validate_environment():
+    if not settings.production:
+        return
+    if not (settings.database_url or "").startswith(("postgres://", "postgresql://")):
+        raise RuntimeError("Production requires a PostgreSQL DATABASE_URL")
+    if not settings.cookie_secure or len(os.getenv("APP_SECRET", "").strip()) < 32:
+        raise RuntimeError("Set COOKIE_SECURE=1 and a random APP_SECRET of at least 32 characters")
+    if any(not origin.startswith("https://") for origin in settings.cors_origins):
+        raise RuntimeError("Set CORS_ORIGINS to HTTPS origins or empty for same-origin production")
