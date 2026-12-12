@@ -35,6 +35,7 @@ export interface Subject {
 
 /** Public part of a student's face profile. The 128-D embeddings never leave the server. */
 export interface FaceBiometricProfile {
+  model?: 'face-api-v1';
   student_id: string;
   enrolled_at: string;
   photo_url: string;
