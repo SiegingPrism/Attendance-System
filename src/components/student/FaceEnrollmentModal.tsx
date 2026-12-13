@@ -74,7 +74,10 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   }, [stopCamera]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !consentGiven) {
+      stopCamera();
+      return;
+    }
     let cancelled = false;
     setPhase('loading');
     setResult(null);
@@ -93,7 +96,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
       abortRef.current?.abort();
       stopCamera();
     };
-  }, [isOpen, startCamera, stopCamera]);
+  }, [isOpen, consentGiven, startCamera, stopCamera]);
 
   // The <video> is unmounted while reviewing; re-attach the stream when it comes back.
   useEffect(() => {
@@ -266,7 +269,12 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
                 border: '1px solid var(--border)',
               }}
             >
-              {phase === 'review' || phase === 'saving' ? (
+              {!consentGiven ? (
+                <div style={{ padding: '1.5rem', textAlign: 'center', color: '#cbd5e1', fontSize: '0.8125rem' }}>
+                  <Camera size={28} style={{ opacity: 0.7, marginBottom: 8 }} />
+                  <div>Check the consent box below to start the camera.</div>
+                </div>
+              ) : phase === 'review' || phase === 'saving' ? (
                 result && (
                   <img
                     src={result.photo}
@@ -384,7 +392,12 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               <button className="btn btn-secondary" onClick={handleCancel} disabled={saving}>
                 Cancel
               </button>
-              {phase === 'review' || phase === 'saving' ? (
+              {!consentGiven ? (
+                <div style={{ padding: '1.5rem', textAlign: 'center', color: '#cbd5e1', fontSize: '0.8125rem' }}>
+                  <Camera size={28} style={{ opacity: 0.7, marginBottom: 8 }} />
+                  <div>Check the consent box below to start the camera.</div>
+                </div>
+              ) : phase === 'review' || phase === 'saving' ? (
                 <button className="btn btn-primary" disabled={phase !== 'review' || !consentGiven} onClick={handleSave}>
                   <UserCheck size={14} />
                   {phase === 'saving' ? 'Verifying…' : 'Save face profile'}

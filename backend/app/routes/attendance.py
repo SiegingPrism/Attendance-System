@@ -1,6 +1,7 @@
 """Attendance sessions, QR check-in, face recognition marks, manual marks and roll call."""
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Literal
 
@@ -75,6 +76,7 @@ class RollCallIn(BaseModel):
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     topic: str | None = Field(default=None, max_length=300)
     roster: list[RollCallEntry]
+    request_id: str | None = Field(default=None, max_length=80)
 
 
 class FaceEnrollIn(BaseModel):
@@ -353,8 +355,18 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
+        req_key = (body.request_id or "").strip()
+        if req_key:
+            digest = hashlib.sha256(f"{actor.user['id']}:{req_key}".encode()).hexdigest()[:24]
+            sess_id = f"rc-{digest}"
+            existing = row(conn.execute("SELECT id FROM sessions WHERE id = ?", (sess_id,)).fetchone())
+            if existing:
+                recorded = conn.execute("SELECT COUNT(*) FROM records WHERE session_id = ?", (sess_id,)).fetchone()[0]
+                return {"recorded_count": recorded, "session_id": sess_id, "deduplicated": True}
+        else:
+            sess_id = new_id("sess")
         sess = {
-            "id": new_id("sess"), "class_id": cls["id"], "faculty_id": cls["faculty_id"],
+            "id": sess_id, "class_id": cls["id"], "faculty_id": cls["faculty_id"],
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
             "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,

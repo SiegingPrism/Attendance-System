@@ -34,7 +34,14 @@ import {
   UserRole,
 } from '../types';
 import { api, ApiError, errorMessage } from '../api/client';
-import { enqueueOfflineRollCall, getOfflineRollCalls, removeOfflineRollCall } from '../utils/offlineQueue';
+import {
+  enqueueOfflineRollCall,
+  generateRequestId,
+  getOfflineRollCalls,
+  type OfflineRollCallItem,
+  removeOfflineRollCall,
+  setOfflineRollCallError,
+} from '../utils/offlineQueue';
 import { calculateAttendanceMetrics } from '../utils/attendanceCalc';
 
 interface ServerState {
@@ -158,7 +165,9 @@ interface AttendanceContextType {
     roster: Array<{ studentId: string; status: AttendanceStatus }>
   ) => Promise<{ recordedCount: number; queuedOffline?: boolean }>;
   offlineRollCallCount: number;
+  offlineRollCalls: OfflineRollCallItem[];
   syncOfflineRollCalls: () => Promise<number>;
+  dismissOfflineRollCall: (id: string) => void;
 
   // Requests
   submitCorrectionRequest: (sessionId: string, reason: string) => Promise<void>;
@@ -497,10 +506,26 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
-  const [offlineRollCallCount, setOfflineRollCallCount] = useState<number>(() => getOfflineRollCalls().length);
+  const currentUserId = data?.me.user.id ?? '';
+  const [offlineRollCalls, setOfflineRollCalls] = useState<OfflineRollCallItem[]>([]);
+  const offlineRollCallCount = offlineRollCalls.length;
+
+  useEffect(() => {
+    setOfflineRollCalls(currentUserId ? getOfflineRollCalls(currentUserId) : []);
+  }, [currentUserId]);
+
+  const dismissOfflineRollCall = useCallback(
+    (id: string) => {
+      if (!currentUserId) return;
+      removeOfflineRollCall(currentUserId, id);
+      setOfflineRollCalls(getOfflineRollCalls(currentUserId));
+    },
+    [currentUserId]
+  );
 
   const syncOfflineRollCalls = useCallback(async () => {
-    const queued = getOfflineRollCalls();
+    if (!currentUserId) return 0;
+    const queued = getOfflineRollCalls(currentUserId);
     if (queued.length === 0) return 0;
     let synced = 0;
     for (const item of queued) {
@@ -510,19 +535,19 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           date: item.date,
           topic: item.topic,
           roster: item.roster,
+          request_id: item.request_id,
         });
-        removeOfflineRollCall(item.id);
+        removeOfflineRollCall(currentUserId, item.id);
         synced += 1;
       } catch (err) {
+        setOfflineRollCallError(currentUserId, item.id, errorMessage(err));
         if (err instanceof ApiError && err.status === 0) break;
-        // Drop invalid/rejected items so they don't block the queue forever
-        removeOfflineRollCall(item.id);
       }
     }
-    setOfflineRollCallCount(getOfflineRollCalls().length);
+    setOfflineRollCalls(getOfflineRollCalls(currentUserId));
     if (synced > 0) await refresh();
     return synced;
-  }, [refresh]);
+  }, [currentUserId, refresh]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -536,30 +561,42 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const markBatchAttendance = useCallback(
     async (classId: string, date: string, topic: string, roster: Array<{ studentId: string; status: AttendanceStatus }>) => {
+      const requestId = generateRequestId();
       const payload = {
         class_id: classId,
         date,
         topic,
         roster: roster.map((r) => ({ student_id: r.studentId, status: r.status })),
+        request_id: requestId,
+      };
+      const queueLocally = () => {
+        const saved = enqueueOfflineRollCall(currentUserId, {
+          request_id: requestId,
+          class_id: classId,
+          date,
+          topic,
+          roster: payload.roster,
+        });
+        if (!saved.ok) {
+          throw new Error(`Unable to queue roll call offline: ${saved.error}`);
+        }
+        setOfflineRollCalls(getOfflineRollCalls(currentUserId));
+        return { recordedCount: roster.length, queuedOffline: true };
       };
       if (!navigator.onLine) {
-        enqueueOfflineRollCall(payload);
-        setOfflineRollCallCount(getOfflineRollCalls().length);
-        return { recordedCount: roster.length, queuedOffline: true };
+        return queueLocally();
       }
       try {
         const res = await mutate<{ recorded_count: number }>('POST', '/api/roll-call', payload);
         return { recordedCount: res.recorded_count, queuedOffline: false };
       } catch (err) {
         if (err instanceof ApiError && err.status === 0) {
-          enqueueOfflineRollCall(payload);
-          setOfflineRollCallCount(getOfflineRollCalls().length);
-          return { recordedCount: roster.length, queuedOffline: true };
+          return queueLocally();
         }
         throw err;
       }
     },
-    [mutate]
+    [currentUserId, mutate]
   );
 
   // ── Requests ──────────────────────────────────────────────────────────────
@@ -950,7 +987,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     manualUpdateAttendance,
     markBatchAttendance,
     offlineRollCallCount,
+    offlineRollCalls,
     syncOfflineRollCalls,
+    dismissOfflineRollCall,
     submitCorrectionRequest,
     reviewCorrectionRequest,
     applyLeave,

@@ -73,3 +73,23 @@ def test_roll_call_logs_per_student_audit_entries(server):
     for omitted_id in enrolled[2:]:
         assert per_student[omitted_id] in ("ABSENT", "EXCUSED")
     assert any(l["action"] == "ROLL_CALL" for l in logs)
+
+
+def test_roll_call_idempotent_with_request_id(server):
+    faculty = login(server, "EMP-101", "password123", "FACULTY")
+    state = faculty.get("/api/state").json()
+    class_id = state["classes"][0]["id"]
+    student_id = next(e["student_id"] for e in state["enrollments"] if e["class_id"] == class_id)
+
+    payload = {
+        "class_id": class_id,
+        "date": "2026-12-13",
+        "roster": [{"student_id": student_id, "status": "PRESENT"}],
+        "request_id": "req-offline-retry-123",
+    }
+    r1 = faculty.post("/api/roll-call", json=payload)
+    assert r1.status_code == 200, r1.text
+    r2 = faculty.post("/api/roll-call", json=payload)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["session_id"] == r1.json()["session_id"]
+    assert r2.json().get("deduplicated") is True

@@ -28,7 +28,7 @@ export const FacultyDashboard: React.FC = () => {
     reviewCorrectionRequest, correctionRequests, leaveApplications,
     extraClasses, cancelExtraClass, getClassEnrolledStudents,
     manualUpdateAttendance, removeClass,
-    offlineRollCallCount, syncOfflineRollCalls,
+    offlineRollCallCount, offlineRollCalls, syncOfflineRollCalls, dismissOfflineRollCall,
   } = useAttendance();
 
   const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
@@ -225,10 +225,24 @@ export const FacultyDashboard: React.FC = () => {
           SECTION 1 — KPI ROW
       ══════════════════════════════════════════════ */}
       {offlineRollCallCount > 0 && (
-        <div className="alert alert-warning" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <span>
-            <strong>{offlineRollCallCount}</strong> offline roll call(s) saved locally and waiting to sync.
-          </span>
+        <div className="alert alert-warning" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <div>
+              <strong>{offlineRollCallCount}</strong> offline roll call(s) saved locally and waiting to sync.
+            </div>
+            {offlineRollCalls.some((q) => q.last_error) && (
+              <div style={{ fontSize: '0.75rem', marginTop: 4, color: 'var(--red-600, #dc2626)' }}>
+                {offlineRollCalls.filter((q) => q.last_error).map((q) => (
+                  <div key={q.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span>{q.date}: {q.last_error}</span>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={() => dismissOfflineRollCall(q.id)}>
+                      Dismiss
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <button type="button" className="btn btn-secondary btn-xs" onClick={() => void syncOfflineRollCalls()}>
             Sync Now
           </button>
