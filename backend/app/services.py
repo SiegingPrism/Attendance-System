@@ -202,12 +202,18 @@ def check_early_warnings(conn: sqlite3.Connection, class_id: str) -> int:
             continue
         pct = round(ratio * 100, 1)
         if ratio < threshold:
-            needed = max(1, math.ceil((threshold * total - attended) / (1 - threshold) - 1e-9))
             subject = f"Attendance Alert: {pct}% (below {target_pct}%)"
-            body = (
-                f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({attended}/{total}). "
-                f"Attend the next {needed} consecutive classes to recover to {target_pct}%."
-            )
+            if threshold >= 1.0 - 1e-9:
+                body = (
+                    f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({attended}/{total}), "
+                    f"below the {target_pct}% requirement."
+                )
+            else:
+                needed = max(1, math.ceil((threshold * total - attended) / (1 - threshold) - 1e-9))
+                body = (
+                    f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({attended}/{total}). "
+                    f"Attend the next {needed} consecutive classes to recover to {target_pct}%."
+                )
         else:
             subject = f"Early Warning: Attendance at {pct}% (nearing {target_pct}%)"
             body = (

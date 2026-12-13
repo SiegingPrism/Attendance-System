@@ -58,6 +58,19 @@ export function calculateAttendanceMetrics(
           : `You are right on track at ${percentage}%. Do not miss any upcoming classes to stay at or above ${Math.round(threshold * 100)}%.`,
     };
   } else {
+    if (threshold >= 1 - 1e-9) {
+      return {
+        conducted: totalConducted,
+        present,
+        absent,
+        excused: 0,
+        percentage,
+        safeMisses: 0,
+        requiredAttend: 0,
+        isLowAttendance: true,
+        message: `Your attendance is ${percentage}%, below the 100% requirement.`,
+      };
+    }
     // Smallest k with (present + k) / (total + k) >= threshold.
     const requiredAttend = Math.ceil((threshold * totalConducted - present) / (1 - threshold) - 1e-9);
     return {
@@ -137,9 +150,12 @@ export function estimateUpcomingLectures(
     cursor.setDate(cursor.getDate() + 1);
   }
 
-  const todayIso = today.toISOString().slice(0, 10);
+  const toLocalIso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const todayIso = toLocalIso(today);
+  const endIso = toLocalIso(end);
   const extraIncluded = extraClasses.filter(
-    (ec) => !ec.is_conducted && classIds.has(ec.class_id) && ec.date >= todayIso,
+    (ec) => !ec.is_conducted && classIds.has(ec.class_id) && ec.date >= todayIso && ec.date <= endIso,
   ).length;
 
   return {

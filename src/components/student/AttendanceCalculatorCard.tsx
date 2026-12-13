@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { calculateAttendanceMetrics, simulateAttendance } from '../../utils/attendanceCalc';
 import { Calculator, AlertTriangle, CheckCircle, Sparkles } from 'lucide-react';
 
@@ -38,11 +38,11 @@ export const AttendanceCalculatorCard: React.FC<AttendanceCalculatorCardProps> =
   const activeConducted = activeSubject ? activeSubject.conducted : conducted;
   const activeUpcoming = activeSubject ? activeSubject.upcoming : upcomingLectures;
 
-  const [plannedAttend, setPlannedAttend] = useState<number>(activeUpcoming);
-
-  useEffect(() => {
-    setPlannedAttend(activeUpcoming);
-  }, [activeUpcoming, selectedScope]);
+  const [plannedOverride, setPlannedOverride] = useState<{ scope: string; value: number } | null>(null);
+  const plannedAttend =
+    plannedOverride && plannedOverride.scope === selectedScope
+      ? Math.min(plannedOverride.value, activeUpcoming)
+      : activeUpcoming;
 
   const metrics = calculateAttendanceMetrics(activePresent, activeConducted, threshold);
   const sim = simulateAttendance(activePresent, activeConducted, activeUpcoming, plannedAttend, threshold);
@@ -124,7 +124,7 @@ export const AttendanceCalculatorCard: React.FC<AttendanceCalculatorCardProps> =
             min={0}
             max={activeUpcoming}
             value={plannedAttend}
-            onChange={(e) => setPlannedAttend(Number(e.target.value))}
+            onChange={(e) => setPlannedOverride({ scope: selectedScope, value: Number(e.target.value) })}
             style={{ width: '100%', accentColor: 'var(--blue-600)' }}
             aria-label="Upcoming lectures planned to attend"
           />

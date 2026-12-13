@@ -73,8 +73,7 @@ export const StudentDashboard: React.FC = () => {
   });
   const earlyWarnings = notifications.filter((n) => n.channel === 'EARLY_WARNING');
   const thresholdPct = Math.round(minAttendanceThreshold * 100);
-  const showEarlyWarning =
-    earlyWarnings.length > 0 || (overall.total_conducted >= 5 && overall.percentage < thresholdPct + 5);
+  const showEarlyWarning = overall.total_conducted >= 5 && overall.percentage < thresholdPct + 5;
 
   const studentRecords = records
     .filter((r) => r.student_id === currentStudent.id)
