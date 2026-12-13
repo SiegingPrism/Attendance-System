@@ -28,6 +28,7 @@ export const FacultyDashboard: React.FC = () => {
     reviewCorrectionRequest, correctionRequests, leaveApplications,
     extraClasses, cancelExtraClass, getClassEnrolledStudents,
     manualUpdateAttendance, removeClass,
+    offlineRollCallCount, syncOfflineRollCalls,
   } = useAttendance();
 
   const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
@@ -223,6 +224,16 @@ export const FacultyDashboard: React.FC = () => {
       {/* ══════════════════════════════════════════════
           SECTION 1 — KPI ROW
       ══════════════════════════════════════════════ */}
+      {offlineRollCallCount > 0 && (
+        <div className="alert alert-warning" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span>
+            <strong>{offlineRollCallCount}</strong> offline roll call(s) saved locally and waiting to sync.
+          </span>
+          <button type="button" className="btn btn-secondary btn-xs" onClick={() => void syncOfflineRollCalls()}>
+            Sync Now
+          </button>
+        </div>
+      )}
       <div className="grid-4" style={{ marginBottom: '1.25rem' }}>
         {[
           { label: 'My Classes', value: myClasses.length, sub: 'assigned to schedule', accent: 'var(--blue-600)', bg: 'var(--blue-50)', bdr: 'var(--blue-100)' },

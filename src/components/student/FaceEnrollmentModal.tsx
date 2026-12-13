@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
-import { Camera, CheckCircle2, ShieldCheck, X, RefreshCw, AlertCircle, Info, UserCheck, ArrowLeftRight } from 'lucide-react';
+import { Camera, CheckCircle2, ShieldCheck, X, RefreshCw, AlertCircle, Info, UserCheck, ArrowLeftRight, Trash2 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import {
   captureLivenessEnrollment,
@@ -30,7 +30,7 @@ const STEP_LABELS: Array<{ key: EnrollProgress['step']; label: string }> = [
 ];
 
 export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen, onClose, student, onEnrolled }) => {
-  const { currentStudent, registerStudentFace } = useAttendance();
+  const { currentStudent, registerStudentFace, removeStudentFace } = useAttendance();
   const target = student ?? currentStudent;
   const forSomeoneElse = !!student && student.id !== currentStudent?.id;
 
@@ -42,6 +42,8 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   const [result, setResult] = useState<EnrollmentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [consentGiven, setConsentGiven] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -147,6 +149,22 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     abortRef.current?.abort();
     stopCamera();
     onClose();
+  };
+
+  const handleDeleteFace = async () => {
+    if (!target || deleting || saving) return;
+    if (!window.confirm(`Delete ${forSomeoneElse ? `${target.name}'s` : 'your'} enrolled face profile? You can still mark attendance via QR code or manual roll call.`)) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await removeStudentFace(target.id);
+      stopCamera();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const saving = phase === 'saving';
@@ -317,7 +335,47 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               </span>
             </div>
 
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.5rem',
+                fontSize: '0.75rem',
+                color: 'var(--text-heading)',
+                marginBottom: '1rem',
+                cursor: 'pointer',
+                padding: '0.5rem 0.625rem',
+                background: 'var(--bg-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={consentGiven}
+                onChange={(e) => setConsentGiven(e.target.checked)}
+                disabled={phase === 'capturing' || saving}
+                style={{ marginTop: 2 }}
+              />
+              <span>
+                {forSomeoneElse
+                  ? `${target.name} consents to storing their numeric 128-D face signature for attendance verification.`
+                  : 'I consent to storing my numeric 128-D face signature for attendance verification (you can delete it anytime or use QR check-in instead).'}
+              </span>
+            </label>
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {target.face_registered && phase !== 'capturing' && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ marginRight: 'auto', color: 'var(--red-600, #dc2626)' }}
+                  onClick={handleDeleteFace}
+                  disabled={deleting || saving}
+                >
+                  <Trash2 size={14} /> {deleting ? 'Deleting…' : 'Delete face profile'}
+                </button>
+              )}
               {(phase === 'review' || phase === 'saving') && (
                 <button className="btn btn-secondary" onClick={retake} disabled={phase === 'saving'}>
                   <RefreshCw size={14} /> Retake
@@ -327,12 +385,12 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
                 Cancel
               </button>
               {phase === 'review' || phase === 'saving' ? (
-                <button className="btn btn-primary" disabled={phase !== 'review'} onClick={handleSave}>
+                <button className="btn btn-primary" disabled={phase !== 'review' || !consentGiven} onClick={handleSave}>
                   <UserCheck size={14} />
                   {phase === 'saving' ? 'Verifying…' : 'Save face profile'}
                 </button>
               ) : (
-                <button className="btn btn-primary" onClick={handleCapture} disabled={phase !== 'ready' || !!cameraError}>
+                <button className="btn btn-primary" onClick={handleCapture} disabled={phase !== 'ready' || !!cameraError || !consentGiven}>
                   <Camera size={14} /> {phase === 'capturing' ? 'Capturing…' : 'Start'}
                 </button>
               )}
