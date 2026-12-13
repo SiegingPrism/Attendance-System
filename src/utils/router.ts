@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 
-export type AppRoute = 'LOGIN' | 'STUDENT' | 'FACULTY' | 'ADMIN';
+export type AppRoute = 'LOGIN' | 'STUDENT' | 'FACULTY' | 'ADMIN' | 'PARENT';
 
 export function parseCurrentRoute(): AppRoute {
   const hash = (window.location.hash || '').toLowerCase();
@@ -8,6 +8,7 @@ export function parseCurrentRoute(): AppRoute {
   if (hash.startsWith('#/student') || hash === '#student') return 'STUDENT';
   if (hash.startsWith('#/faculty') || hash === '#faculty') return 'FACULTY';
   if (hash.startsWith('#/admin') || hash === '#admin') return 'ADMIN';
+  if (hash.startsWith('#/parent') || hash === '#parent') return 'PARENT';
 
   const path = (window.location.pathname || '').toLowerCase();
   if (path.endsWith('/login')) return 'LOGIN';
@@ -28,6 +29,8 @@ export function routeToHash(route: AppRoute): string {
       return '#/faculty';
     case 'ADMIN':
       return '#/admin';
+    case 'PARENT':
+      return '#/parent';
     default:
       return '#/login';
   }
@@ -76,6 +79,9 @@ function updateDocTitle(route: AppRoute) {
       break;
     case 'ADMIN':
       document.title = 'Administrative Control | AttendPulse';
+      break;
+    case 'PARENT':
+      document.title = 'Parent Portal | AttendPulse';
       break;
     case 'LOGIN':
       document.title = 'Institutional Portal Login | AttendPulse';

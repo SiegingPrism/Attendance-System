@@ -691,6 +691,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <CheckCircle2 size={13} color="#10b981" /> Role-based access
         </span>
+        <span>•</span>
+        <button
+          type="button"
+          onClick={() => onNavigate('PARENT')}
+          style={{ background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, padding: 0 }}
+        >
+          Parent Portal →
+        </button>
       </div>
     </div>
   );

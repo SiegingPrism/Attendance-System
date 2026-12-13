@@ -27,10 +27,11 @@ export const DispatchWarningModal: React.FC<DispatchWarningModalProps> = ({
   onDispatchSuccess,
 }) => {
   const { dispatchNotices } = useAttendance();
+  const [channel, setChannel] = useState<'EMAIL' | 'SMS' | 'WHATSAPP'>('EMAIL');
   const [subject, setSubject] = useState('Attendance shortfall — exam eligibility warning');
   const [message, setMessage] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [result, setResult] = useState<{ sent: number; queued: number; failed: number; email_configured: boolean } | null>(null);
+  const [result, setResult] = useState<{ sent: number; queued: number; failed: number; email_configured: boolean; webhook_configured?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -44,7 +45,7 @@ export const DispatchWarningModal: React.FC<DispatchWarningModalProps> = ({
     setIsSending(true);
     setError(null);
     try {
-      const res = await dispatchNotices(defaulters.map((d) => d.student.id), subject, body);
+      const res = await dispatchNotices(defaulters.map((d) => d.student.id), subject, body, channel);
       setResult(res);
       onDispatchSuccess(res.sent, res.queued);
     } catch (err) {
@@ -158,6 +159,20 @@ export const DispatchWarningModal: React.FC<DispatchWarningModalProps> = ({
                 <span className="badge badge-danger" style={{ fontWeight: 800 }}>
                   CRITICAL DEFICIT
                 </span>
+              </div>
+
+              {/* Delivery Channel */}
+              <div>
+                <label className="form-label">Delivery Channel</label>
+                <select
+                  className="form-select"
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value as 'EMAIL' | 'SMS' | 'WHATSAPP')}
+                >
+                  <option value="EMAIL">Email (SMTP)</option>
+                  <option value="WHATSAPP">WhatsApp (Webhook)</option>
+                  <option value="SMS">SMS (Webhook)</option>
+                </select>
               </div>
 
               {/* Roster Preview */}

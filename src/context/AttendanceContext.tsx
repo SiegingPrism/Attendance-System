@@ -20,6 +20,7 @@ import {
   Enrollment,
   ExtraClassSchedule,
   Faculty,
+  FacultySubstitution,
   FaceFrame,
   FaceIdentity,
   LeaveApplication,
@@ -60,6 +61,7 @@ interface ServerState {
   notifications?: StudentNotification[];
   academic_events: AcademicEvent[];
   extra_classes: ExtraClassSchedule[];
+  substitutions?: FacultySubstitution[];
   announcements: Announcement[];
   settings: { min_attendance_threshold: number };
 }
@@ -139,6 +141,7 @@ interface AttendanceContextType {
   leaveApplications: LeaveApplication[];
   academicEvents: AcademicEvent[];
   extraClasses: ExtraClassSchedule[];
+  substitutions: FacultySubstitution[];
   announcements: Announcement[];
   notifications: StudentNotification[];
 
@@ -184,8 +187,12 @@ interface AttendanceContextType {
   dispatchNotices: (
     studentIds: string[],
     subject: string,
-    message: string
-  ) => Promise<{ sent: number; queued: number; failed: number; email_configured: boolean }>;
+    message: string,
+    channel?: 'EMAIL' | 'SMS' | 'WHATSAPP'
+  ) => Promise<{ sent: number; queued: number; failed: number; email_configured: boolean; webhook_configured?: boolean }>;
+  assignSubstitute: (input: { classId: string; substituteFacultyId: string; date: string; reason?: string }) => Promise<FacultySubstitution>;
+  cancelSubstitution: (subId: string) => Promise<void>;
+  createParentLink: (studentId: string) => Promise<{ token: string; expires_at: string }>;
 
   // Classes & timetable
   addClass: (newClass: Omit<CollegeClass, 'id'>) => Promise<CollegeClass>;
@@ -636,12 +643,37 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   const dispatchNotices = useCallback(
-    (studentIds: string[], subject: string, message: string) =>
-      mutate<{ sent: number; queued: number; failed: number; email_configured: boolean }>('POST', '/api/notices/dispatch', {
+    (studentIds: string[], subject: string, message: string, channel: 'EMAIL' | 'SMS' | 'WHATSAPP' = 'EMAIL') =>
+      mutate<{ sent: number; queued: number; failed: number; email_configured: boolean; webhook_configured?: boolean }>('POST', '/api/notices/dispatch', {
         student_ids: studentIds,
         subject,
         message,
+        channel,
       }),
+    [mutate]
+  );
+
+  const assignSubstitute = useCallback(
+    (input: { classId: string; substituteFacultyId: string; date: string; reason?: string }) =>
+      mutate<FacultySubstitution>('POST', '/api/substitutions', {
+        class_id: input.classId,
+        substitute_faculty_id: input.substituteFacultyId,
+        date: input.date,
+        reason: input.reason ?? null,
+      }),
+    [mutate]
+  );
+
+  const cancelSubstitution = useCallback(
+    async (subId: string) => {
+      await mutate('DELETE', `/api/substitutions/${subId}`);
+    },
+    [mutate]
+  );
+
+  const createParentLink = useCallback(
+    (studentId: string) =>
+      mutate<{ token: string; expires_at: string }>('POST', `/api/students/${studentId}/parent-link`, {}),
     [mutate]
   );
 
@@ -973,6 +1005,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     notifications: data?.notifications ?? [],
     academicEvents: data?.academic_events ?? [],
     extraClasses: data?.extra_classes ?? [],
+    substitutions: data?.substitutions ?? [],
     announcements: data?.announcements ?? [],
     minAttendanceThreshold,
     setMinAttendanceThreshold,
@@ -996,6 +1029,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     reviewLeave,
     addAnnouncement,
     dispatchNotices,
+    assignSubstitute,
+    cancelSubstitution,
+    createParentLink,
     addClass,
     updateClass,
     removeClass,

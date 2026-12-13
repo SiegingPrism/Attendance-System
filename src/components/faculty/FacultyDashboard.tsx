@@ -13,6 +13,7 @@ import { QuickAttendanceModal } from './QuickAttendanceModal';
 import { LeaveApplicationsInboxModal } from './LeaveApplicationsInboxModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { ScheduleExtraClassModal } from './ScheduleExtraClassModal';
+import { SubstituteModal } from './SubstituteModal';
 import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { SessionRecordsModal } from './SessionRecordsModal';
 import { exportClassMatrixCSV } from '../../utils/exportUtils';
@@ -27,7 +28,7 @@ export const FacultyDashboard: React.FC = () => {
     activeSession, startAttendanceSession, closeAttendanceSession,
     reviewCorrectionRequest, correctionRequests, leaveApplications,
     extraClasses, cancelExtraClass, getClassEnrolledStudents,
-    manualUpdateAttendance, removeClass,
+    manualUpdateAttendance, removeClass, substitutions,
     offlineRollCallCount, offlineRollCalls, syncOfflineRollCalls, dismissOfflineRollCall,
   } = useAttendance();
 
@@ -41,6 +42,7 @@ export const FacultyDashboard: React.FC = () => {
   const [isLeaveInboxOpen, setIsLeaveInboxOpen] = useState(false);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [isExtraClassModalOpen, setIsExtraClassModalOpen] = useState(false);
+  const [isSubstituteModalOpen, setIsSubstituteModalOpen] = useState(false);
   const [selectedClassForAttendance, setSelectedClassForAttendance] = useState<CollegeClass | null>(null);
   const [selectedClassForEdit, setSelectedClassForEdit] = useState<CollegeClass | null>(null);
   const [viewMode, setViewMode] = useState<'LIST' | 'SCHEDULE'>('LIST');
@@ -51,7 +53,11 @@ export const FacultyDashboard: React.FC = () => {
 
   if (!currentFaculty) return <div className="empty-state"><p>No faculty profile found.</p></div>;
 
-  const myClasses = classes.filter((c) => c.faculty_id === currentFaculty.id);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todaySubClassIds = new Set(
+    substitutions.filter((s) => s.substitute_faculty_id === currentFaculty.id && s.date === todayIso).map((s) => s.class_id),
+  );
+  const myClasses = classes.filter((c) => c.faculty_id === currentFaculty.id || todaySubClassIds.has(c.id));
   const myExtraClasses = extraClasses.filter((ex) => ex.faculty_id === currentFaculty.id);
   const pendingRequests = correctionRequests.filter((r) => r.status === 'PENDING');
   const pendingLeavesCount = leaveApplications.filter((l) => l.status === 'PENDING').length;
@@ -193,6 +199,9 @@ export const FacultyDashboard: React.FC = () => {
           </button>
           <button className="btn btn-secondary" onClick={() => setIsExtraClassModalOpen(true)}>
             <Clock size={14} /> + Extra Class
+          </button>
+          <button className="btn btn-secondary" onClick={() => setIsSubstituteModalOpen(true)}>
+            <Users size={14} /> Assign Substitute
           </button>
           <button className="btn btn-secondary" onClick={() => { setSelectedClassForAttendance(null); setIsQuickAttendanceOpen(true); }}>
             <CheckCheck size={14} /> Quick Roll Call
@@ -932,6 +941,12 @@ export const FacultyDashboard: React.FC = () => {
       <ScheduleExtraClassModal
         isOpen={isExtraClassModalOpen}
         onClose={() => setIsExtraClassModalOpen(false)}
+      />
+
+      {/* Modal: Substitute Faculty Management */}
+      <SubstituteModal
+        isOpen={isSubstituteModalOpen}
+        onClose={() => setIsSubstituteModalOpen(false)}
       />
 
       <SessionRecordsModal sessionId={editingSessionId} onClose={() => setEditingSessionId(null)} />

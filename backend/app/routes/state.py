@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from ..db import get_setting, rows, transaction, use_postgres
+from ..db import get_setting, now_iso, rows, transaction, use_postgres
 from ..deps import Actor, current_actor
 from ..services import all_rows, bools, session_out, student_out
 
@@ -54,6 +54,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "classes": lambda c: all_rows(c, "SELECT * FROM classes"),
         "academic_events": lambda c: bools(all_rows(c, "SELECT * FROM academic_events ORDER BY start_date"), "affects_attendance"),
         "extra_classes": lambda c: bools(all_rows(c, "SELECT * FROM extra_classes ORDER BY date"), "is_conducted"),
+        "substitutions": lambda c: all_rows(c, "SELECT * FROM substitutions ORDER BY date DESC, created_at DESC"),
         "announcements": lambda c: all_rows(c, "SELECT * FROM announcements ORDER BY date DESC, id DESC"),
         "min_threshold": lambda c: get_setting(c, "min_attendance_threshold", 0.75),
     }
@@ -73,20 +74,22 @@ def get_state(actor: Actor = Depends(current_actor)):
         students = [student_out(s, res["faces"].get(s["id"]), include_face_detail=True) for s in res["students_raw"]]
     elif actor.role == "FACULTY":
         fid = actor.faculty["id"]
-        my_classes = "SELECT id FROM classes WHERE faculty_id = ?"
+        today = now_iso()[:10]
+        my_classes = "SELECT id FROM classes WHERE faculty_id = ? UNION SELECT class_id AS id FROM substitutions WHERE substitute_faculty_id = ? AND date = ?"
         my_students = f"SELECT student_id FROM enrollments WHERE class_id IN ({my_classes})"
+        fparams = (fid, fid, today)
         tasks.update({
             "students_raw": lambda c: all_rows(
-                c, f"SELECT * FROM students WHERE id IN ({my_students}) ORDER BY semester, division, roll_number", (fid,)
+                c, f"SELECT * FROM students WHERE id IN ({my_students}) ORDER BY semester, division, roll_number", fparams
             ),
-            "enrollments": lambda c: all_rows(c, f"SELECT * FROM enrollments WHERE class_id IN ({my_classes})", (fid,)),
+            "enrollments": lambda c: all_rows(c, f"SELECT * FROM enrollments WHERE class_id IN ({my_classes})", fparams),
             "sessions": lambda c: [session_out(s) for s in all_rows(
-                c, f"SELECT * FROM sessions WHERE class_id IN ({my_classes}) ORDER BY start_time DESC", (fid,))],
-            "records": lambda c: all_rows(c, f"SELECT * FROM records WHERE class_id IN ({my_classes})", (fid,)),
+                c, f"SELECT * FROM sessions WHERE class_id IN ({my_classes}) ORDER BY start_time DESC", fparams)],
+            "records": lambda c: all_rows(c, f"SELECT * FROM records WHERE class_id IN ({my_classes})", fparams),
             "correction_requests": lambda c: all_rows(
-                c, f"SELECT * FROM correction_requests WHERE class_id IN ({my_classes}) ORDER BY created_at DESC", (fid,)),
+                c, f"SELECT * FROM correction_requests WHERE class_id IN ({my_classes}) ORDER BY created_at DESC", fparams),
             "leave_applications": lambda c: all_rows(
-                c, f"SELECT * FROM leave_applications WHERE student_id IN ({my_students}) ORDER BY applied_at DESC", (fid,)),
+                c, f"SELECT * FROM leave_applications WHERE student_id IN ({my_students}) ORDER BY applied_at DESC", fparams),
         })
         res = _run_queries(tasks)
         with transaction(write=False) as conn:
@@ -131,6 +134,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "classes": res["classes"],
         "academic_events": res["academic_events"],
         "extra_classes": res["extra_classes"],
+        "substitutions": res["substitutions"],
         "announcements": res["announcements"],
         "settings": {"min_attendance_threshold": res["min_threshold"]},
         "users": res["users"],

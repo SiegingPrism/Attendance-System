@@ -1,17 +1,20 @@
 """Correction requests, leave, announcements, academic calendar, extra classes and warning notices."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import smtplib
 from email.message import EmailMessage
+import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..config import settings
-from ..db import new_id, now_iso, row, rows, transaction
+from ..db import get_setting, new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
-from ..services import add_announcement, all_rows, apply_leave_to_records, get_session, is_enrolled, log_audit, subject_name_for_class, upsert_record
+from ..security import hash_token
+from ..services import add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_session, is_enrolled, log_audit, subject_name_for_class, upsert_record
 
 router = APIRouter(prefix="/api", tags=["academic"])
 
@@ -282,22 +285,12 @@ class NoticeIn(BaseModel):
     student_ids: list[str] = Field(min_length=1, max_length=5000)
     subject: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=5000)
-
-
-def _send_email(to: str, subject: str, body: str) -> None:
-    msg = EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = settings.smtp_from, to, subject
-    msg.set_content(body)
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
-        smtp.starttls()
-        if settings.smtp_user:
-            smtp.login(settings.smtp_user, settings.smtp_password or "")
-        smtp.send_message(msg)
+    channel: Literal["EMAIL", "SMS", "WHATSAPP"] = "EMAIL"
 
 
 @router.post("/notices/dispatch")
 def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
-    """Email attendance warnings. Without SMTP configured they are only queued in the outbox."""
+    """Send attendance warnings via SMTP email or WhatsApp/SMS webhook (queued in outbox if unconfigured)."""
     require_roles(actor, "ADMIN")
     sent = queued = failed = 0
     with transaction() as conn:
@@ -306,21 +299,20 @@ def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
             if not stu:
                 continue
             text = body.message.replace("{name}", stu["name"])
-            status, error = "QUEUED", None
-            if settings.smtp_host:
-                try:
-                    _send_email(stu["email"], body.subject, text)
-                    status = "SENT"
-                except Exception as exc:  # noqa: BLE001 - report any delivery failure
-                    status, error = "FAILED", str(exc)[:300]
+            status, error = deliver_alert(stu["email"], body.subject, text, student_id=stu["id"], channel=body.channel)
             conn.execute(
                 "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
-                (new_id("ntf"), stu["id"], stu["email"], "EMAIL", body.subject, text, status, error, now_iso()),
+                (new_id("ntf"), stu["id"], stu["email"], body.channel, body.subject, text, status, error, now_iso()),
             )
             sent += status == "SENT"
             queued += status == "QUEUED"
             failed += status == "FAILED"
-    return {"sent": sent, "queued": queued, "failed": failed, "email_configured": bool(settings.smtp_host)}
+    return {
+        "sent": sent,
+        "queued": queued,
+        "failed": failed,
+        "email_configured": bool(settings.smtp_host),
+    }
 
 
 @router.get("/audit-logs")
@@ -339,3 +331,130 @@ def list_audit_logs(actor: Actor = Depends(current_actor)):
                 (fid, actor.user["id"]),
             )
     return {"audit_logs": logs}
+
+
+# ── Substitute faculty management ────────────────────────────────────────────
+
+
+class SubstitutionIn(BaseModel):
+    class_id: str
+    substitute_faculty_id: str
+    date: str = Field(pattern=DATE)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/substitutions")
+def assign_substitute(body: SubstitutionIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "FACULTY")
+    with transaction() as conn:
+        cls = require_class_access(conn, actor, body.class_id)
+        sub_fac = row(conn.execute("SELECT id, name FROM faculty WHERE id = ?", (body.substitute_faculty_id,)).fetchone())
+        if not sub_fac:
+            raise HTTPException(404, "Substitute faculty not found.")
+        if sub_fac["id"] == cls["faculty_id"]:
+            raise HTTPException(400, "Substitute faculty must be different from the assigned faculty.")
+        entry = {
+            "id": new_id("sub"),
+            "class_id": cls["id"],
+            "original_faculty_id": cls["faculty_id"],
+            "substitute_faculty_id": sub_fac["id"],
+            "date": body.date,
+            "reason": (body.reason or "").strip() or None,
+            "created_at": now_iso(),
+        }
+        conn.execute(
+            "INSERT INTO substitutions VALUES (:id, :class_id, :original_faculty_id, :substitute_faculty_id, :date, :reason, :created_at)",
+            entry,
+        )
+    return entry
+
+
+@router.delete("/substitutions/{sub_id}")
+def cancel_substitution(sub_id: str, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "FACULTY")
+    with transaction() as conn:
+        entry = row(conn.execute("SELECT * FROM substitutions WHERE id = ?", (sub_id,)).fetchone())
+        if not entry:
+            raise HTTPException(404, "Substitution not found.")
+        require_class_access(conn, actor, entry["class_id"])
+        conn.execute("DELETE FROM substitutions WHERE id = ?", (sub_id,))
+    return {"ok": True}
+
+
+# ── Parent portal (read-only student summary via token) ──────────────────────
+
+
+class ParentLinkIn(BaseModel):
+    label: str | None = Field(default="Parent / Guardian", max_length=80)
+
+
+@router.post("/students/{student_id}/parent-link")
+def create_parent_link(student_id: str, body: ParentLinkIn = ParentLinkIn(), actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "STUDENT")
+    with transaction() as conn:
+        stu = require_student_access(conn, actor, student_id)
+        token = f"ap_{secrets.token_urlsafe(18)}"
+        expires = (datetime.now() + timedelta(days=30)).isoformat(timespec="seconds")
+        conn.execute(
+            "INSERT INTO parent_tokens(token_hash, student_id, label, created_at, expires_at) VALUES (?,?,?,?,?)",
+            (hash_token(token), stu["id"], (body.label or "Parent / Guardian").strip(), now_iso(), expires),
+        )
+    return {"token": token, "student_id": stu["id"], "expires_at": expires}
+
+
+@router.get("/parent/summary")
+def parent_summary(token: str):
+    if not token or len(token) < 10:
+        raise HTTPException(400, "Invalid parent access code.")
+    with transaction(write=False) as conn:
+        pt = row(conn.execute("SELECT * FROM parent_tokens WHERE token_hash = ?", (hash_token(token.strip()),)).fetchone())
+        if not pt or pt["expires_at"] <= now_iso():
+            raise HTTPException(401, "This parent access code is invalid or has expired.")
+        stu = row(conn.execute(
+            "SELECT id, name, roll_number, enrollment_number, semester, division FROM students WHERE id = ?",
+            (pt["student_id"],),
+        ).fetchone())
+        if not stu:
+            raise HTTPException(404, "Student not found.")
+        threshold = float(get_setting(conn, "min_attendance_threshold", 0.75))
+        records_rows = all_rows(
+            conn,
+            """SELECT r.id, r.class_id, r.status, r.marked_at, s.name AS subject_name, s.code AS subject_code
+               FROM records r
+               LEFT JOIN classes c ON c.id = r.class_id
+               LEFT JOIN subjects s ON s.id = c.subject_id
+               WHERE r.student_id = ?
+               ORDER BY r.marked_at DESC""",
+            (stu["id"],),
+        )
+        total = len(records_rows)
+        attended = sum(1 for r in records_rows if r["status"] in ("PRESENT", "LATE", "EXCUSED"))
+        pct = round((attended / total) * 100, 1) if total > 0 else 100.0
+
+        by_sub: dict[str, dict] = {}
+        for r in records_rows:
+            key = r.get("subject_code") or r["class_id"]
+            b = by_sub.setdefault(key, {"subject_code": key, "subject_name": r.get("subject_name") or "Class", "attended": 0, "conducted": 0})
+            b["conducted"] += 1
+            if r["status"] in ("PRESENT", "LATE", "EXCUSED"):
+                b["attended"] += 1
+        for b in by_sub.values():
+            b["percentage"] = round((b["attended"] / b["conducted"]) * 100, 1) if b["conducted"] > 0 else 100.0
+
+        alerts = all_rows(
+            conn,
+            "SELECT id, subject, body, created_at FROM notifications WHERE student_id = ? AND channel = 'EARLY_WARNING' ORDER BY created_at DESC LIMIT 5",
+            (stu["id"],),
+        )
+        announcements = all_rows(
+            conn,
+            "SELECT id, title, content, date, category FROM announcements ORDER BY date DESC, id DESC LIMIT 5",
+        )
+    return {
+        "student": stu,
+        "overall": {"attended": attended, "conducted": total, "percentage": pct, "threshold_pct": round(threshold * 100)},
+        "subjects": list(by_sub.values()),
+        "recent_records": records_rows[:15],
+        "alerts": alerts,
+        "announcements": announcements,
+    }

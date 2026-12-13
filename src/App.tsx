@@ -7,6 +7,7 @@ import { ChangePasswordModal } from './components/common/ChangePasswordModal';
 const StudentPage = React.lazy(() => import('./pages/StudentPage').then(m => ({ default: m.StudentPage })));
 const FacultyPage = React.lazy(() => import('./pages/FacultyPage').then(m => ({ default: m.FacultyPage })));
 const AdminPage = React.lazy(() => import('./pages/AdminPage').then(m => ({ default: m.AdminPage })));
+const ParentPortalPage = React.lazy(() => import('./pages/ParentPortalPage').then(m => ({ default: m.ParentPortalPage })));
 
 const AppContent: React.FC = () => {
   const { currentRoute, navigateTo } = useAppRouter();
@@ -17,10 +18,18 @@ const AppContent: React.FC = () => {
     if (authStatus === 'authenticated' && currentRoute !== currentRole) {
       navigateTo(currentRole as AppRoute);
     }
-    if (authStatus === 'anonymous' && currentRoute !== 'LOGIN') {
+    if (authStatus === 'anonymous' && currentRoute !== 'LOGIN' && currentRoute !== 'PARENT') {
       navigateTo('LOGIN');
     }
   }, [authStatus, currentRole, currentRoute, navigateTo]);
+
+  if (currentRoute === 'PARENT') {
+    return (
+      <React.Suspense fallback={<div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>Loading…</div>}>
+        <ParentPortalPage onBack={() => navigateTo('LOGIN')} />
+      </React.Suspense>
+    );
+  }
 
   if (authStatus === 'loading') {
     return (

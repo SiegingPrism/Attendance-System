@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from .config import settings
-from .db import connect, row
+from .db import connect, now_iso, row
 from .security import hash_token
 
 
@@ -88,8 +88,16 @@ def require_class_access(conn: sqlite3.Connection, actor: Actor, class_id: str) 
         raise HTTPException(404, "Class not found.")
     if actor.is_admin:
         return cls
-    if actor.role == "FACULTY" and actor.faculty and cls["faculty_id"] == actor.faculty["id"]:
-        return cls
+    if actor.role == "FACULTY" and actor.faculty:
+        if cls["faculty_id"] == actor.faculty["id"]:
+            return cls
+        today = now_iso()[:10]
+        sub = conn.execute(
+            "SELECT 1 FROM substitutions WHERE class_id = ? AND substitute_faculty_id = ? AND date = ?",
+            (class_id, actor.faculty["id"], today),
+        ).fetchone()
+        if sub:
+            return cls
     raise HTTPException(403, "You can only manage classes you teach.")
 
 

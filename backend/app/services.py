@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from email.message import EmailMessage
+import json
 import math
+import smtplib
 import sqlite3
 from typing import Any
+import urllib.request
 
 from .config import settings
 from .db import get_setting, new_id, now_iso, row, rows
@@ -159,6 +163,57 @@ def finalize_absences(
     return count
 
 
+def deliver_alert(to_email: str, subject: str, body: str, *, student_id: str | None = None, channel: str = "EMAIL") -> tuple[str, str | None]:
+    """Deliver an alert via SMTP email and/or ALERT_WEBHOOK_URL (WhatsApp/SMS gateway)."""
+    if channel in ("SMS", "WHATSAPP"):
+        if not settings.alert_webhook_url:
+            return "QUEUED", None
+        try:
+            req = urllib.request.Request(
+                settings.alert_webhook_url,
+                data=json.dumps({"channel": channel, "student_id": student_id, "recipient": to_email, "subject": subject, "body": body}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5):
+                pass
+            return "SENT", None
+        except Exception as exc:  # noqa: BLE001
+            return "FAILED", str(exc)[:300]
+
+    # EMAIL / EARLY_WARNING: send via SMTP if configured, and optionally ping webhook.
+    status, error = "QUEUED", None
+    if settings.smtp_host:
+        try:
+            msg = EmailMessage()
+            msg["From"], msg["To"], msg["Subject"] = settings.smtp_from, to_email, subject
+            msg.set_content(body)
+            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
+                smtp.starttls()
+                if settings.smtp_user:
+                    smtp.login(settings.smtp_user, settings.smtp_password or "")
+                smtp.send_message(msg)
+            status = "SENT"
+        except Exception as exc:  # noqa: BLE001
+            status, error = "FAILED", str(exc)[:300]
+    if settings.alert_webhook_url:
+        try:
+            req = urllib.request.Request(
+                settings.alert_webhook_url,
+                data=json.dumps({"channel": channel, "student_id": student_id, "recipient": to_email, "subject": subject, "body": body}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5):
+                pass
+            if status == "QUEUED":
+                status = "SENT"
+        except Exception as exc:  # noqa: BLE001
+            if status == "QUEUED":
+                status, error = "FAILED", str(exc)[:300]
+    return status, error
+
+
 def check_early_warnings(conn: sqlite3.Connection, class_id: str) -> int:
     """Queue automated early-warning notices for enrolled students below threshold + 5%."""
     sids = enrolled_student_ids(conn, class_id)
@@ -226,9 +281,10 @@ def check_early_warnings(conn: sqlite3.Connection, class_id: str) -> int:
                 f"Hi {stu['name']}, your overall attendance is {pct}% ({attended}/{total}), "
                 f"close to the {target_pct}% minimum. Avoid missing upcoming lectures."
             )
+        status, error = deliver_alert(stu["email"], subject, body, student_id=sid, channel="EARLY_WARNING")
         conn.execute(
             "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
-            (new_id("ntf"), sid, stu["email"], "EARLY_WARNING", subject, body, "QUEUED", None, now_iso()),
+            (new_id("ntf"), sid, stu["email"], "EARLY_WARNING", subject, body, status, error, now_iso()),
         )
         queued += 1
     return queued

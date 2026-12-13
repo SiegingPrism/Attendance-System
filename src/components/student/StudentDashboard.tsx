@@ -4,7 +4,7 @@ import {
   AlertTriangle, Calendar, Clock, MapPin,
   TrendingUp, FileSpreadsheet, HelpCircle, CheckCircle2,
   BookOpen, User as UserIcon, FileText, Award, X, Scan,
-  QrCode, Bell,
+  QrCode, Bell, KeyRound,
 } from 'lucide-react';
 import { CircularProgress, ProgressBar } from '../common/ProgressBar';
 import { Badge } from '../common/Badge';
@@ -33,6 +33,7 @@ export const StudentDashboard: React.FC = () => {
     academicEvents,
     extraClasses,
     notifications,
+    createParentLink,
     getStudentEnrolledClassIds,
   } = useAttendance();
 
@@ -131,6 +132,21 @@ export const StudentDashboard: React.FC = () => {
           </button>
           <button className="btn btn-secondary" onClick={() => setIsCorrectionOpen(true)}>
             <HelpCircle size={14} /> Request Correction
+          </button>
+          <button
+            className="btn btn-secondary"
+            onClick={async () => {
+              const res = await createParentLink(currentStudent.id);
+              const link = `${window.location.origin}${window.location.pathname}#/parent?token=${res.token}`;
+              try {
+                await navigator.clipboard.writeText(link);
+                setLeaveToastMsg(`Parent Portal link copied (valid 30 days): ${res.token}`);
+              } catch {
+                window.prompt('Copy this 30-day Parent Portal link:', link);
+              }
+            }}
+          >
+            <KeyRound size={14} /> Parent Access
           </button>
           <button className="btn btn-primary" onClick={() => setIsReportModalOpen(true)}>
             <Award size={14} /> Attendance Slip
