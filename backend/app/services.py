@@ -52,7 +52,7 @@ def enroll_student_in_cohort(conn: sqlite3.Connection, student: dict[str, Any]) 
     """Enroll a student in every class of their semester + division."""
     cur = conn.execute(
         """INSERT OR IGNORE INTO enrollments(id, student_id, class_id)
-           SELECT 'enr-' || ? || '-' || id, ?, id FROM classes WHERE semester = ? AND division = ?""",
+           SELECT 'enr-' || ? || '-' || id, ?, id FROM classes WHERE semester = ? AND UPPER(division) = UPPER(?)""",
         (student["id"], student["id"], student["semester"], student["division"]),
     )
     return cur.rowcount
@@ -61,7 +61,7 @@ def enroll_student_in_cohort(conn: sqlite3.Connection, student: dict[str, Any]) 
 def enroll_cohort_in_class(conn: sqlite3.Connection, cls: dict[str, Any]) -> int:
     cur = conn.execute(
         """INSERT OR IGNORE INTO enrollments(id, student_id, class_id)
-           SELECT 'enr-' || id || '-' || ?, id, ? FROM students WHERE semester = ? AND division = ?""",
+           SELECT 'enr-' || id || '-' || ?, id, ? FROM students WHERE semester = ? AND UPPER(division) = UPPER(?)""",
         (cls["id"], cls["id"], cls["semester"], cls["division"]),
     )
     return cur.rowcount

@@ -52,3 +52,35 @@ def test_promote_students_rejects_missing_target_classes_without_deleting_enroll
     after = admin.get("/api/state").json()
     after_enr = [e for e in after["enrollments"] if e["student_id"] == stu["id"]]
     assert len(after_enr) == len(before_enr)
+
+
+def test_promote_students_matches_legacy_lowercase_division_on_enroll(server):
+    from app import db
+
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    state = admin.get("/api/state").json()
+    stu = state["students"][1]
+
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO classes(id, subject_id, faculty_id, semester, division, room, schedule_time, day_of_week) VALUES (?,?,?,?,?,?,?,?)",
+            ("cls-legacy-lower", state["subjects"][0]["id"], "", 7, "a", "101", "10:00", "Monday"),
+        )
+
+    res = admin.post(
+        "/api/students/promote",
+        json={
+            "student_ids": [stu["id"]],
+            "target_semester": 7,
+            "target_division": "A",
+            "replace_enrollments": True,
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["enrolled"] >= 1
+
+    after = admin.get("/api/state").json()
+    assert any(
+        e["student_id"] == stu["id"] and e["class_id"] == "cls-legacy-lower"
+        for e in after["enrollments"]
+    )
