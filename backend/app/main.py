@@ -17,6 +17,16 @@ from .seed import is_empty, seed_database
 from .services import flush_queued_alerts
 
 
+def _alert_recovery_worker(stop_event: threading.Event, interval_seconds: int = 60) -> None:
+    while not stop_event.is_set():
+        try:
+            flush_queued_alerts()
+        except Exception:  # noqa: BLE001
+            pass
+        if stop_event.wait(interval_seconds):
+            break
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     validate_environment()
@@ -24,16 +34,19 @@ async def lifespan(_: FastAPI):
         # Production uses separately provisioned tables and a restricted runtime role.
         with transaction(write=False) as conn:
             conn.execute("SELECT id FROM users LIMIT 1")
-        yield
-        return
-    init_schema()
-    with transaction() as conn:
-        if is_empty(conn):
-            seed_database(conn)
-            print("[AttendPulse] New database created with demo data.")
+    else:
+        init_schema()
+        with transaction() as conn:
+            if is_empty(conn):
+                seed_database(conn)
+                print("[AttendPulse] New database created with demo data.")
+    stop_event = threading.Event()
     if settings.smtp_host or settings.alert_webhook_url:
-        threading.Thread(target=flush_queued_alerts, daemon=True).start()
-    yield
+        threading.Thread(target=_alert_recovery_worker, args=(stop_event,), daemon=True).start()
+    try:
+        yield
+    finally:
+        stop_event.set()
 
 
 app = FastAPI(title="AttendPulse API", version="2.0.0", lifespan=lifespan)
