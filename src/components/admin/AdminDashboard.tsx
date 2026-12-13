@@ -6,13 +6,14 @@ import {
   AlertTriangle, Download, Megaphone, Upload, Trash2, Search,
   Plus, Send, CheckCircle2, Edit2, BookOpen, Filter, X,
   ShieldAlert,
-  KeyRound, History, RefreshCw, TrendingUp,
+  KeyRound, History, RefreshCw, TrendingUp, ArrowUpCircle, Printer, Building2,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { buildAttendanceTrends, computeRecordSummary } from '../../utils/attendanceCalc';
 import { exportToCSV } from '../../utils/exportUtils';
 import { ImportStudentsModal } from './ImportStudentsModal';
 import { ImportFacultyModal } from './ImportFacultyModal';
+import { PromoteStudentsModal } from './PromoteStudentsModal';
 import { DefaulterNoticeModal } from './DefaulterNoticeModal';
 import { DetentionListModal } from './DetentionListModal';
 import { DispatchWarningModal } from './DispatchWarningModal';
@@ -26,7 +27,7 @@ import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 
 export const AdminDashboard: React.FC = () => {
   const {
-    students, facultyList, subjects, classes, records,
+    students, facultyList, subjects, classes, records, sessions,
     addAnnouncement, minAttendanceThreshold, setMinAttendanceThreshold, resetStudentPassword,
     removeStudent, removeFaculty, removeClass, departments,
   } = useAttendance();
@@ -34,6 +35,7 @@ export const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
+  const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState<Array<{
     id: string;
     actor_name: string;
@@ -173,6 +175,40 @@ export const AdminDashboard: React.FC = () => {
     });
     exportToCSV('College_Attendance_Report', headers, rows);
   };
+
+  const handleExportPDF = () => {
+    const esc = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const rowsHtml = filteredStudentStats
+      .map((s) => {
+        const dept = departments.find((d) => d.id === s.student.department_id);
+        const pctCell = s.total === 0 ? '—' : `${s.pct}%`;
+        const statusCell = s.total === 0 ? 'No records' : s.isLow ? 'Defaulter' : 'Eligible';
+        return `<tr><td>${esc(s.student.roll_number)}</td><td>${esc(s.student.enrollment_number)}</td><td>${esc(s.student.name)}</td><td>${esc(dept?.code || 'CE')}</td><td>${esc(s.student.semester)}-${esc(s.student.division)}</td><td>${s.total}</td><td>${s.present}</td><td>${s.absent}</td><td>${pctCell}</td><td>${statusCell}</td></tr>`;
+      })
+      .join('');
+    const win = window.open('', '_blank', 'width=960,height=720');
+    if (!win) return;
+    win.document.write(
+      `<!doctype html><html><head><title>AttendPulse Attendance Report</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}h1{font-size:18px;margin:0 0 4px}p{font-size:12px;color:#555;margin:0 0 16px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #ddd;padding:6px 8px;text-align:left}th{background:#f5f7fa}</style></head><body><h1>AttendPulse — Attendance Report</h1><p>Generated ${esc(new Date().toLocaleString())} · Students: ${filteredStudentStats.length} · Threshold: ${Math.round(minAttendanceThreshold * 100)}%</p><table><thead><tr><th>Roll</th><th>Enrollment</th><th>Name</th><th>Dept</th><th>Batch</th><th>Conducted</th><th>Present</th><th>Absent</th><th>%</th><th>Status</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`,
+    );
+    win.document.close();
+    win.focus();
+    win.print();
+  };
+
+  const departmentAnalytics = departments.map((dept) => {
+    const deptStudents = students.filter((s) => s.department_id === dept.id);
+    const deptIds = new Set(deptStudents.map((s) => s.id));
+    const deptRecords = scopedRecords.filter((r) => deptIds.has(r.student_id));
+    const summary = computeRecordSummary(deptRecords, minAttendanceThreshold);
+    const deptDefaulters = studentStats.filter((s) => deptIds.has(s.student.id) && s.total > 0 && s.isLow).length;
+    return { dept, studentCount: deptStudents.length, ...summary, defaulters: deptDefaulters };
+  });
 
   const handlePostAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -361,6 +397,7 @@ export const AdminDashboard: React.FC = () => {
                 <button className="btn btn-secondary btn-sm" onClick={() => setIsDispatchModalOpen(true)}>
                    <Send size={13} /> Dispatch Warnings
                 </button>
+                <button className="btn btn-secondary btn-sm" onClick={handleExportPDF}><Printer size={13} /> Export PDF</button>
                 <button className="btn btn-primary btn-sm" onClick={handleExport}><Download size={13} /> Export CSV</button>
               </div>
             </div>
@@ -554,6 +591,27 @@ export const AdminDashboard: React.FC = () => {
               </div>
             )}
 
+            {/* Department-wise Analytics */}
+            {departmentAnalytics.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                {departmentAnalytics.map((d) => (
+                  <div key={d.dept.id} className="card" style={{ padding: '0.75rem 0.875rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--gray-900)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Building2 size={13} color="var(--blue-600)" /> {d.dept.name} ({d.dept.code})
+                      </span>
+                      <strong style={{ fontSize: '0.875rem', color: d.conducted > 0 && d.isLow ? 'var(--red-600)' : 'var(--green-600)' }}>
+                        {d.conducted > 0 ? `${d.pct}%` : '—'}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                      {d.studentCount} students · {d.attended}/{d.conducted} marks · {d.defaulters} below threshold
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
@@ -642,8 +700,32 @@ export const AdminDashboard: React.FC = () => {
                 <button className="btn btn-secondary btn-sm" onClick={() => setIsImportModalOpen(true)}>
                   <Upload size={13} /> Import CSV / Excel
                 </button>
+                <button className="btn btn-secondary btn-sm" onClick={() => setIsPromoteModalOpen(true)}>
+                  <ArrowUpCircle size={13} /> Promote Semester
+                </button>
               </div>
             </div>
+
+            {/* Department-wise Analytics */}
+            {departmentAnalytics.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                {departmentAnalytics.map((d) => (
+                  <div key={d.dept.id} className="card" style={{ padding: '0.75rem 0.875rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--gray-900)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Building2 size={13} color="var(--blue-600)" /> {d.dept.name} ({d.dept.code})
+                      </span>
+                      <strong style={{ fontSize: '0.875rem', color: d.conducted > 0 && d.isLow ? 'var(--red-600)' : 'var(--green-600)' }}>
+                        {d.conducted > 0 ? `${d.pct}%` : '—'}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                      {d.studentCount} students · {d.attended}/{d.conducted} marks · {d.defaulters} below threshold
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="table-wrap">
               <table className="data-table">
@@ -769,6 +851,27 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
+            {/* Department-wise Analytics */}
+            {departmentAnalytics.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                {departmentAnalytics.map((d) => (
+                  <div key={d.dept.id} className="card" style={{ padding: '0.75rem 0.875rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--gray-900)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Building2 size={13} color="var(--blue-600)" /> {d.dept.name} ({d.dept.code})
+                      </span>
+                      <strong style={{ fontSize: '0.875rem', color: d.conducted > 0 && d.isLow ? 'var(--red-600)' : 'var(--green-600)' }}>
+                        {d.conducted > 0 ? `${d.pct}%` : '—'}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                      {d.studentCount} students · {d.attended}/{d.conducted} marks · {d.defaulters} below threshold
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
@@ -778,6 +881,7 @@ export const AdminDashboard: React.FC = () => {
                     <th>Designation</th>
                     <th>Email</th>
                     <th>Department</th>
+                    <th>Workload</th>
                     <th>Assigned Classes</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
@@ -799,6 +903,7 @@ export const AdminDashboard: React.FC = () => {
                         .filter(Boolean)
                         .join(', ');
                       const dept = departments.find((d) => d.id === fac.department_id);
+                      const facSessions = sessions.filter((sess) => sess.faculty_id === fac.id).length;
                       return (
                         <tr key={fac.id}>
                           <td style={{ fontWeight: 700 }}>{fac.employee_id}</td>
@@ -806,6 +911,9 @@ export const AdminDashboard: React.FC = () => {
                           <td style={{ color: 'var(--gray-500)' }}>{fac.designation}</td>
                           <td style={{ color: 'var(--gray-400)' }}>{fac.email}</td>
                           <td>{dept?.name || 'Computer Engineering'}</td>
+                          <td style={{ fontSize: '0.78rem', whiteSpace: 'nowrap', color: 'var(--gray-700)' }}>
+                            <strong>{facultyClasses.length}</strong> classes · <strong>{facSessions}</strong> sessions
+                          </td>
                           <td style={{ color: 'var(--blue-600)', fontWeight: 500 }}>
                             {assigned || <span style={{ color: 'var(--gray-400)', fontStyle: 'italic' }}>No classes assigned</span>}
                           </td>
@@ -938,6 +1046,27 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
             </div>
+
+            {/* Department-wise Analytics */}
+            {departmentAnalytics.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                {departmentAnalytics.map((d) => (
+                  <div key={d.dept.id} className="card" style={{ padding: '0.75rem 0.875rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--gray-900)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Building2 size={13} color="var(--blue-600)" /> {d.dept.name} ({d.dept.code})
+                      </span>
+                      <strong style={{ fontSize: '0.875rem', color: d.conducted > 0 && d.isLow ? 'var(--red-600)' : 'var(--green-600)' }}>
+                        {d.conducted > 0 ? `${d.pct}%` : '—'}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                      {d.studentCount} students · {d.attended}/{d.conducted} marks · {d.defaulters} below threshold
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="table-wrap">
               <table className="data-table">
@@ -1110,6 +1239,27 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </div>
 
+            {/* Department-wise Analytics */}
+            {departmentAnalytics.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                {departmentAnalytics.map((d) => (
+                  <div key={d.dept.id} className="card" style={{ padding: '0.75rem 0.875rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--gray-900)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Building2 size={13} color="var(--blue-600)" /> {d.dept.name} ({d.dept.code})
+                      </span>
+                      <strong style={{ fontSize: '0.875rem', color: d.conducted > 0 && d.isLow ? 'var(--red-600)' : 'var(--green-600)' }}>
+                        {d.conducted > 0 ? `${d.pct}%` : '—'}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                      {d.studentCount} students · {d.attended}/{d.conducted} marks · {d.defaulters} below threshold
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="table-wrap">
               <table className="table">
                 <thead>
@@ -1180,6 +1330,16 @@ export const AdminDashboard: React.FC = () => {
       <ImportFacultyModal
         isOpen={isImportFacultyOpen}
         onClose={() => setIsImportFacultyOpen(false)}
+        onSuccess={(msg) => {
+          setAdminToastMsg(msg);
+          setTimeout(() => setAdminToastMsg(null), 5000);
+        }}
+      />
+
+      {/* Modal: Bulk Student Semester Promotion */}
+      <PromoteStudentsModal
+        isOpen={isPromoteModalOpen}
+        onClose={() => setIsPromoteModalOpen(false)}
         onSuccess={(msg) => {
           setAdminToastMsg(msg);
           setTimeout(() => setAdminToastMsg(null), 5000);

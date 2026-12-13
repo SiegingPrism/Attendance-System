@@ -193,6 +193,12 @@ interface AttendanceContextType {
   resetStudentPassword: (studentId: string) => Promise<string>;
   getStudentEnrolledClassIds: (studentId: string) => string[];
   updateStudentEnrollments: (studentId: string, classIds: string[]) => Promise<void>;
+  promoteStudents: (input: {
+    studentIds: string[];
+    targetSemester: number;
+    targetDivision?: string;
+    replaceEnrollments?: boolean;
+  }) => Promise<{ promoted: number; enrolled: number }>;
 
   // Faculty
   addFaculty: (data: {
@@ -633,6 +639,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
+  const promoteStudents = useCallback(
+    async (input: {
+      studentIds: string[];
+      targetSemester: number;
+      targetDivision?: string;
+      replaceEnrollments?: boolean;
+    }) =>
+      mutate<{ promoted: number; enrolled: number }>('POST', '/api/students/promote', {
+        student_ids: input.studentIds,
+        target_semester: input.targetSemester,
+        target_division: input.targetDivision?.trim() || null,
+        replace_enrollments: input.replaceEnrollments ?? true,
+      }),
+    [mutate]
+  );
+
   // ── Faculty ───────────────────────────────────────────────────────────────
 
   const addFaculty = useCallback(
@@ -888,6 +910,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     resetStudentPassword,
     getStudentEnrolledClassIds,
     updateStudentEnrollments,
+    promoteStudents,
     addFaculty,
     removeFaculty,
     updateFaculty,

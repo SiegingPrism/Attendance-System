@@ -526,3 +526,34 @@ def reset_demo(actor: Actor = Depends(current_actor)):
         wipe(conn)
         seed_database(conn)
     return {"ok": True}
+
+
+class PromoteStudentsIn(BaseModel):
+    student_ids: list[str] = Field(min_length=1, max_length=500)
+    target_semester: int = Field(ge=1, le=8)
+    target_division: str | None = Field(default=None, min_length=1, max_length=10)
+    replace_enrollments: bool = True
+
+
+@router.post("/students/promote")
+def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    promoted = 0
+    enrolled = 0
+    with transaction() as conn:
+        for sid in dict.fromkeys(body.student_ids):
+            stu = row(conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone())
+            if not stu:
+                continue
+            new_div = (body.target_division or stu["division"]).strip().upper()
+            conn.execute(
+                "UPDATE students SET semester = ?, division = ? WHERE id = ?",
+                (body.target_semester, new_div, sid),
+            )
+            if body.replace_enrollments:
+                conn.execute("DELETE FROM enrollments WHERE student_id = ?", (sid,))
+            stu["semester"] = body.target_semester
+            stu["division"] = new_div
+            enrolled += enroll_student_in_cohort(conn, stu)
+            promoted += 1
+    return {"promoted": promoted, "enrolled": enrolled}
