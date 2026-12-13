@@ -6,9 +6,10 @@ import {
   AlertTriangle, Download, Megaphone, Upload, Trash2, Search,
   Plus, Send, CheckCircle2, Edit2, BookOpen, Filter, X,
   ShieldAlert,
-  KeyRound, History, RefreshCw,
+  KeyRound, History, RefreshCw, TrendingUp,
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { buildAttendanceTrends, computeRecordSummary } from '../../utils/attendanceCalc';
 import { exportToCSV } from '../../utils/exportUtils';
 import { ImportStudentsModal } from './ImportStudentsModal';
 import { ImportFacultyModal } from './ImportFacultyModal';
@@ -25,7 +26,7 @@ import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 
 export const AdminDashboard: React.FC = () => {
   const {
-    students, facultyList, subjects, classes, records, announcements,
+    students, facultyList, subjects, classes, records,
     addAnnouncement, minAttendanceThreshold, setMinAttendanceThreshold, resetStudentPassword,
     removeStudent, removeFaculty, removeClass, departments,
   } = useAttendance();
@@ -80,6 +81,9 @@ export const AdminDashboard: React.FC = () => {
   const [filterDepartment, setFilterDepartment] = useState<string>('ALL');
   const [filterSemester, setFilterSemester] = useState<string>('ALL');
   const [filterDivision, setFilterDivision] = useState<string>('ALL');
+  const [filterSubject, setFilterSubject] = useState<string>('ALL');
+  const [filterFromDate, setFilterFromDate] = useState<string>('');
+  const [filterToDate, setFilterToDate] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'DEFAULTER' | 'ELIGIBLE'>('ALL');
   const [reportSearch, setReportSearch] = useState('');
 
@@ -94,13 +98,23 @@ export const AdminDashboard: React.FC = () => {
   const [announcementContent, setAnnouncementContent] = useState('');
   const [announcementCategory, setAnnouncementCategory] = useState<'GENERAL' | 'ACADEMIC' | 'ATTENDANCE' | 'ALERT'>('ATTENDANCE');
 
+  const subjectClassIds =
+    filterSubject === 'ALL'
+      ? null
+      : new Set(classes.filter((c) => c.subject_id === filterSubject).map((c) => c.id));
+
+  const scopedRecords = records.filter((r) => {
+    if (subjectClassIds && !subjectClassIds.has(r.class_id)) return false;
+    const day = (r.lecture_at || r.marked_at || '').slice(0, 10);
+    if (filterFromDate && day < filterFromDate) return false;
+    if (filterToDate && day > filterToDate) return false;
+    return true;
+  });
+
   const studentStats = students.map((stu) => {
-    const rs      = records.filter((r) => r.student_id === stu.id);
-    const total   = rs.length;
-    // Approved leave (EXCUSED) counts as attendance, same as the student's own dashboard.
-    const present = rs.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'EXCUSED').length;
-    const pct     = total > 0 ? Math.round((present / total) * 1000) / 10 : 100;
-    return { student: stu, total, present, absent: Math.max(0, total - present), pct, isLow: pct < minAttendanceThreshold * 100 };
+    const rs = scopedRecords.filter((r) => r.student_id === stu.id);
+    const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold);
+    return { student: stu, total: conducted, present: attended, absent, pct, isLow };
   });
 
   const filteredStudentStats = studentStats.filter(({ student: s, isLow }) => {
@@ -118,11 +132,20 @@ export const AdminDashboard: React.FC = () => {
     return true;
   });
 
+  const filteredStudentIds = new Set(filteredStudentStats.map((s) => s.student.id));
+  const trendPoints = buildAttendanceTrends(
+    scopedRecords.filter((r) => filteredStudentIds.has(r.student_id)),
+    14,
+  );
+  const filteredSummary = computeRecordSummary(
+    scopedRecords.filter((r) => filteredStudentIds.has(r.student_id)),
+    minAttendanceThreshold,
+  );
   const defaultersList = studentStats.filter((s) => s.isLow);
 
-  const totalPresent = records.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'EXCUSED').length;
-  const collegeAvg   = records.length > 0 ? Math.round((totalPresent / records.length) * 1000) / 10 : 0;
-  const defaulters   = studentStats.filter((s) => s.isLow).length;
+  const overallSummary = computeRecordSummary(records, minAttendanceThreshold);
+  const collegeAvg = records.length > 0 ? overallSummary.pct : 0;
+  const defaulters = studentStats.filter((s) => s.isLow).length;
 
   const handleExport = () => {
     const headers = ['Roll', 'Enrollment', 'Name', 'Department', 'Semester', 'Division', 'Total Conducted', 'Present', 'Absent', 'Attendance %', 'Status'];
@@ -421,6 +444,40 @@ export const AdminDashboard: React.FC = () => {
                 <option value="B">Division B</option>
               </select>
 
+              {/* Subject filter */}
+              <select
+                className="form-select form-select-sm"
+                style={{ width: 'auto' }}
+                value={filterSubject}
+                onChange={(e) => setFilterSubject(e.target.value)}
+                aria-label="Filter by subject"
+              >
+                <option value="ALL">All Subjects</option>
+                {subjects.map((sub) => (
+                  <option key={sub.id} value={sub.id}>{sub.code} — {sub.name}</option>
+                ))}
+              </select>
+
+              {/* Date range filters */}
+              <input
+                type="date"
+                className="form-input form-input-sm"
+                style={{ width: 'auto' }}
+                value={filterFromDate}
+                onChange={(e) => setFilterFromDate(e.target.value)}
+                aria-label="From date"
+                title="From date"
+              />
+              <input
+                type="date"
+                className="form-input form-input-sm"
+                style={{ width: 'auto' }}
+                value={filterToDate}
+                onChange={(e) => setFilterToDate(e.target.value)}
+                aria-label="To date"
+                title="To date"
+              />
+
               {/* Status filter */}
               <select
                 className="form-select form-select-sm"
@@ -429,17 +486,20 @@ export const AdminDashboard: React.FC = () => {
                 onChange={(e) => setFilterStatus(e.target.value as any)}
               >
                 <option value="ALL">All Statuses</option>
-                <option value="DEFAULTER">Defaulters Only (&lt;75%)</option>
-                <option value="ELIGIBLE">Eligible (≥75%)</option>
+                <option value="DEFAULTER">Below {Math.round(minAttendanceThreshold * 100)}%</option>
+                <option value="ELIGIBLE">Eligible (≥{Math.round(minAttendanceThreshold * 100)}%)</option>
               </select>
 
-              {(filterDepartment !== 'ALL' || filterSemester !== 'ALL' || filterDivision !== 'ALL' || filterStatus !== 'ALL' || reportSearch) && (
+              {(filterDepartment !== 'ALL' || filterSemester !== 'ALL' || filterDivision !== 'ALL' || filterSubject !== 'ALL' || filterFromDate || filterToDate || filterStatus !== 'ALL' || reportSearch) && (
                 <button
                   className="btn btn-ghost btn-xs"
                   onClick={() => {
                     setFilterDepartment('ALL');
                     setFilterSemester('ALL');
                     setFilterDivision('ALL');
+                    setFilterSubject('ALL');
+                    setFilterFromDate('');
+                    setFilterToDate('');
                     setFilterStatus('ALL');
                     setReportSearch('');
                   }}
@@ -449,6 +509,44 @@ export const AdminDashboard: React.FC = () => {
                 </button>
               )}
             </div>
+
+            {/* Attendance Trends Card */}
+            {trendPoints.length > 0 && (
+              <div className="card" style={{ marginBottom: '1rem', padding: '0.875rem 1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.875rem', color: 'var(--gray-900)' }}>
+                    <TrendingUp size={15} color="var(--blue-600)" /> Attendance Trend (Last {trendPoints.length} Lecture Days)
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)' }}>
+                    Filtered avg: <strong style={{ color: 'var(--gray-900)' }}>{filteredSummary.pct}%</strong> ({filteredSummary.attended}/{filteredSummary.conducted} marks) · Below {Math.round(minAttendanceThreshold * 100)}%: <strong style={{ color: 'var(--red-600)' }}>{filteredStudentStats.filter((s) => s.isLow).length}</strong>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 110, paddingTop: 12 }}>
+                  {trendPoints.map((pt) => {
+                    const low = pt.pct < minAttendanceThreshold * 100;
+                    return (
+                      <div
+                        key={pt.date}
+                        title={`${pt.date}: ${pt.pct}% (${pt.attended}/${pt.conducted})`}
+                        style={{ flex: 1, minWidth: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}
+                      >
+                        <span style={{ fontSize: '0.625rem', fontWeight: 600, color: low ? 'var(--red-600)' : 'var(--gray-600)' }}>{Math.round(pt.pct)}%</span>
+                        <div
+                          style={{
+                            width: '100%',
+                            maxWidth: 28,
+                            height: `${Math.max(8, Math.round(pt.pct * 0.72))}%`,
+                            background: low ? 'var(--red-500, #ef4444)' : 'var(--blue-500, #3b82f6)',
+                            borderRadius: '4px 4px 0 0',
+                          }}
+                        />
+                        <span style={{ fontSize: '0.6rem', color: 'var(--gray-400)', whiteSpace: 'nowrap' }}>{pt.date.slice(5)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="table-wrap">
               <table className="data-table">

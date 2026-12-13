@@ -1,4 +1,49 @@
-import type { AcademicEvent, CollegeClass, ExtraClassSchedule } from '../types';
+import type { AcademicEvent, AttendanceRecord, CollegeClass, ExtraClassSchedule } from '../types';
+
+export const isAttendedStatus = (status: string): boolean =>
+  status === 'PRESENT' || status === 'LATE' || status === 'EXCUSED';
+
+export function computeRecordSummary(records: AttendanceRecord[], threshold = 0.75) {
+  const conducted = records.length;
+  const attended = records.filter((r) => isAttendedStatus(r.status)).length;
+  const absent = Math.max(0, conducted - attended);
+  const metrics = calculateAttendanceMetrics(attended, conducted, threshold);
+  return {
+    conducted,
+    attended,
+    absent,
+    pct: metrics.percentage,
+    isLow: metrics.isLowAttendance,
+  };
+}
+
+export interface AttendanceTrendPoint {
+  date: string;
+  conducted: number;
+  attended: number;
+  pct: number;
+}
+
+export function buildAttendanceTrends(records: AttendanceRecord[], maxPoints = 14): AttendanceTrendPoint[] {
+  const byDate = new Map<string, { conducted: number; attended: number }>();
+  for (const r of records) {
+    const day = (r.lecture_at || r.marked_at || '').slice(0, 10);
+    if (!day) continue;
+    const bucket = byDate.get(day) ?? { conducted: 0, attended: 0 };
+    bucket.conducted += 1;
+    if (isAttendedStatus(r.status)) bucket.attended += 1;
+    byDate.set(day, bucket);
+  }
+  return Array.from(byDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-maxPoints)
+    .map(([date, { conducted, attended }]) => ({
+      date,
+      conducted,
+      attended,
+      pct: conducted > 0 ? Math.round((attended / conducted) * 1000) / 10 : 100,
+    }));
+}
 
 export interface CalculationResult {
   conducted: number;
