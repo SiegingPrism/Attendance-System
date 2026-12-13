@@ -111,18 +111,24 @@ export const AdminDashboard: React.FC = () => {
     return true;
   });
 
+  const overallStudentStats = students.map((stu) => {
+    const rs = records.filter((r) => r.student_id === stu.id);
+    const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold);
+    return { student: stu, total: conducted, present: attended, absent, pct, isLow: conducted > 0 && isLow };
+  });
+
   const studentStats = students.map((stu) => {
     const rs = scopedRecords.filter((r) => r.student_id === stu.id);
     const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold);
-    return { student: stu, total: conducted, present: attended, absent, pct, isLow };
+    return { student: stu, total: conducted, present: attended, absent, pct, isLow: conducted > 0 && isLow };
   });
 
-  const filteredStudentStats = studentStats.filter(({ student: s, isLow }) => {
+  const filteredStudentStats = studentStats.filter(({ student: s, total, isLow }) => {
     if (filterDepartment !== 'ALL' && s.department_id !== filterDepartment) return false;
     if (filterSemester !== 'ALL' && s.semester.toString() !== filterSemester) return false;
     if (filterDivision !== 'ALL' && s.division !== filterDivision) return false;
-    if (filterStatus === 'DEFAULTER' && !isLow) return false;
-    if (filterStatus === 'ELIGIBLE' && isLow) return false;
+    if (filterStatus === 'DEFAULTER' && (total === 0 || !isLow)) return false;
+    if (filterStatus === 'ELIGIBLE' && (total === 0 || isLow)) return false;
     if (reportSearch.trim()) {
       const q = reportSearch.toLowerCase();
       if (!s.name.toLowerCase().includes(q) && !s.roll_number.toLowerCase().includes(q) && !s.enrollment_number.toLowerCase().includes(q)) {
@@ -141,11 +147,11 @@ export const AdminDashboard: React.FC = () => {
     scopedRecords.filter((r) => filteredStudentIds.has(r.student_id)),
     minAttendanceThreshold,
   );
-  const defaultersList = studentStats.filter((s) => s.isLow);
+  const defaultersList = overallStudentStats.filter((s) => s.isLow);
 
   const overallSummary = computeRecordSummary(records, minAttendanceThreshold);
   const collegeAvg = records.length > 0 ? overallSummary.pct : 0;
-  const defaulters = studentStats.filter((s) => s.isLow).length;
+  const defaulters = defaultersList.length;
 
   const handleExport = () => {
     const headers = ['Roll', 'Enrollment', 'Name', 'Department', 'Semester', 'Division', 'Total Conducted', 'Present', 'Absent', 'Attendance %', 'Status'];
@@ -161,8 +167,8 @@ export const AdminDashboard: React.FC = () => {
         s.total,
         s.present,
         s.absent,
-        `${s.pct}%`,
-        s.isLow ? 'DEFAULTER' : 'ELIGIBLE',
+        s.total === 0 ? '—' : `${s.pct}%`,
+        s.total === 0 ? 'No attendance records' : s.isLow ? 'DEFAULTER' : 'ELIGIBLE',
       ];
     });
     exportToCSV('College_Attendance_Report', headers, rows);
@@ -576,11 +582,21 @@ export const AdminDashboard: React.FC = () => {
                           <td>{s.semester}</td><td>{s.division}</td><td>{total}</td>
                           <td style={{ color: 'var(--green-600)', fontWeight: 600 }}>{present}</td>
                           <td style={{ color: 'var(--red-600)' }}>{absent}</td>
-                          <td><strong style={{ color: isLow ? 'var(--red-600)' : 'var(--green-600)' }}>{pct}%</strong></td>
                           <td>
-                            {isLow
-                              ? <span className="badge badge-danger">Defaulter</span>
-                              : <span className="badge badge-success">Eligible</span>}
+                            {total === 0 ? (
+                              <span style={{ color: 'var(--gray-400)' }}>—</span>
+                            ) : (
+                              <strong style={{ color: isLow ? 'var(--red-600)' : 'var(--green-600)' }}>{pct}%</strong>
+                            )}
+                          </td>
+                          <td>
+                            {total === 0 ? (
+                              <span className="badge" style={{ background: 'var(--gray-100)', color: 'var(--gray-500)' }}>No attendance records</span>
+                            ) : isLow ? (
+                              <span className="badge badge-danger">Defaulter</span>
+                            ) : (
+                              <span className="badge badge-success">Eligible</span>
+                            )}
                           </td>
                         </tr>
                       );
