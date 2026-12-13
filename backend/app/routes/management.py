@@ -594,7 +594,7 @@ BACKUP_TABLES = (
 
 @router.get("/admin/backup")
 def download_backup(actor: Actor = Depends(current_actor)):
-    """Export a JSON snapshot of attendance and academic data (excludes auth secrets/hashes)."""
+    """Export an academic & attendance JSON data snapshot (excludes users/auth; use PostgreSQL backups for DR)."""
     require_roles(actor, "ADMIN")
     tables: dict[str, list[dict]] = {}
     with transaction(write=False) as conn:

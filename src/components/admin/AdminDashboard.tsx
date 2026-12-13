@@ -1204,12 +1204,12 @@ export const AdminDashboard: React.FC = () => {
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
-                  a.download = `attendpulse-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.download = `attendpulse-data-export-${new Date().toISOString().slice(0, 10)}.json`;
                   a.click();
                   URL.revokeObjectURL(url);
                 }}
               >
-                <Download size={14} /> Download Database Backup (JSON)
+                <Download size={14} /> Export Academic Data (JSON)
               </button>
             </div>
 
