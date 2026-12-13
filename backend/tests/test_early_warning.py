@@ -36,3 +36,28 @@ def test_early_warning_100_percent_threshold_no_zero_division(server):
         assert queued_again == 0
     finally:
         admin.put("/api/settings", json={"min_attendance_threshold": 0.75})
+
+
+def test_flush_queued_alerts_claims_rows_atomically(monkeypatch):
+    delivered: list[str] = []
+
+    def fake_deliver(to_email, subject, body, *, student_id=None, channel="EMAIL", idempotency_key=None):
+        delivered.append(idempotency_key)
+        return "SENT", None
+
+    monkeypatch.setattr(services.settings, "alert_webhook_url", "https://example.invalid/hook")
+    monkeypatch.setattr(services, "deliver_alert", fake_deliver)
+
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
+            ("ntf-claim-1", "stu-1", "a@b.com", "EARLY_WARNING", "Sub", "Body", "QUEUED", None, db.now_iso()),
+        )
+
+    item = [{"id": "ntf-claim-1", "student_id": "stu-1", "email": "a@b.com", "subject": "Sub", "body": "Body"}]
+    services.flush_queued_alerts(item)
+    # A second flush (e.g. startup recovery) with the same item must not re-deliver.
+    services.flush_queued_alerts(item)
+    services.flush_queued_alerts()
+
+    assert delivered.count("ntf-claim-1") == 1

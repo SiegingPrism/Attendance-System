@@ -163,16 +163,36 @@ def finalize_absences(
     return count
 
 
-def deliver_alert(to_email: str, subject: str, body: str, *, student_id: str | None = None, channel: str = "EMAIL") -> tuple[str, str | None]:
+def deliver_alert(
+    to_email: str,
+    subject: str,
+    body: str,
+    *,
+    student_id: str | None = None,
+    channel: str = "EMAIL",
+    idempotency_key: str | None = None,
+) -> tuple[str, str | None]:
     """Deliver an alert via SMTP email and/or ALERT_WEBHOOK_URL (WhatsApp/SMS gateway)."""
+    webhook_headers = {"Content-Type": "application/json"}
+    if idempotency_key:
+        webhook_headers["Idempotency-Key"] = idempotency_key
+    webhook_payload = {
+        "channel": channel,
+        "student_id": student_id,
+        "recipient": to_email,
+        "subject": subject,
+        "body": body,
+        **({"idempotency_key": idempotency_key} if idempotency_key else {}),
+    }
+
     if channel in ("SMS", "WHATSAPP"):
         if not settings.alert_webhook_url:
             return "QUEUED", None
         try:
             req = urllib.request.Request(
                 settings.alert_webhook_url,
-                data=json.dumps({"channel": channel, "student_id": student_id, "recipient": to_email, "subject": subject, "body": body}).encode(),
-                headers={"Content-Type": "application/json"},
+                data=json.dumps(webhook_payload).encode(),
+                headers=webhook_headers,
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5):
@@ -187,6 +207,8 @@ def deliver_alert(to_email: str, subject: str, body: str, *, student_id: str | N
         try:
             msg = EmailMessage()
             msg["From"], msg["To"], msg["Subject"] = settings.smtp_from, to_email, subject
+            if idempotency_key:
+                msg["Message-ID"] = f"<{idempotency_key}@attendpulse.local>"
             msg.set_content(body)
             with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
                 smtp.starttls()
@@ -200,8 +222,8 @@ def deliver_alert(to_email: str, subject: str, body: str, *, student_id: str | N
         try:
             req = urllib.request.Request(
                 settings.alert_webhook_url,
-                data=json.dumps({"channel": channel, "student_id": student_id, "recipient": to_email, "subject": subject, "body": body}).encode(),
-                headers={"Content-Type": "application/json"},
+                data=json.dumps(webhook_payload).encode(),
+                headers=webhook_headers,
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5):
@@ -304,7 +326,7 @@ def check_early_warnings(
 
 
 def flush_queued_alerts(pending: list[dict[str, Any]] | None = None) -> None:
-    """Deliver queued early-warning alerts after commit (or resume any QUEUED rows on startup)."""
+    """Atomically claim and deliver queued early-warning alerts, persisting each outcome immediately."""
     if not settings.smtp_host and not settings.alert_webhook_url:
         return
     if pending is None:
@@ -323,21 +345,24 @@ def flush_queued_alerts(pending: list[dict[str, Any]] | None = None) -> None:
                     ).fetchall()
                 )
             ]
-    if not pending:
-        return
-    updates: list[tuple[str, str | None, str]] = []
     for item in pending:
+        with transaction() as conn:
+            cur = conn.execute(
+                "UPDATE notifications SET status = 'SENDING' WHERE id = ? AND status = 'QUEUED'",
+                (item["id"],),
+            )
+            if cur.rowcount != 1:
+                continue
         status, error = deliver_alert(
             item["email"],
             item["subject"],
             item["body"],
             student_id=item["student_id"],
             channel="EARLY_WARNING",
+            idempotency_key=item["id"],
         )
-        updates.append((status, error, item["id"]))
-    with transaction() as conn:
-        for status, error, ntf_id in updates:
-            conn.execute("UPDATE notifications SET status = ?, error = ? WHERE id = ?", (status, error, ntf_id))
+        with transaction() as conn:
+            conn.execute("UPDATE notifications SET status = ?, error = ? WHERE id = ?", (status, error, item["id"]))
 
 
 def close_session(
