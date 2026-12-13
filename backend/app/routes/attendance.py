@@ -366,11 +366,35 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             sess,
         )
         count = 0
+        user = getattr(actor, "user", None) or {}
+        ts = now_iso()
+        audit_rows: list[tuple] = []
         for entry in body.roster:
             if not is_enrolled(conn, entry.student_id, cls["id"]):
                 continue
             upsert_record(conn, sess, entry.student_id, entry.status, "MANUAL", actor.user["id"])
+            audit_rows.append((
+                new_id("aud"),
+                user.get("id", "system"),
+                user.get("name", "System"),
+                user.get("role", "SYSTEM"),
+                "ROLL_CALL_MARK",
+                entry.student_id,
+                sess["id"],
+                cls["id"],
+                None,
+                entry.status,
+                None,
+                ts,
+            ))
             count += 1
+        if audit_rows:
+            conn.executemany(
+                """INSERT INTO audit_logs
+                   (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                audit_rows,
+            )
         # Anyone enrolled but missing from the roster is absent (or excused on leave).
         finalize_absences(conn, sess)
         log_audit(conn, actor, "ROLL_CALL", session_id=sess["id"], class_id=cls["id"], reason=f"recorded={count}")

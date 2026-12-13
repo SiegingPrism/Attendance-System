@@ -1003,6 +1003,7 @@ export const AdminDashboard: React.FC = () => {
                     <th>When</th>
                     <th>Actor</th>
                     <th>Action</th>
+                    <th>Student</th>
                     <th>Change</th>
                     <th>Reason / Details</th>
                   </tr>
@@ -1010,12 +1011,14 @@ export const AdminDashboard: React.FC = () => {
                 <tbody>
                   {auditLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--gray-400)' }}>
+                      <td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--gray-400)' }}>
                         {auditLoading ? 'Loading audit logs…' : 'No audit log entries recorded yet.'}
                       </td>
                     </tr>
                   ) : (
-                    auditLogs.map((log) => (
+                    auditLogs.map((log) => {
+                      const stu = log.student_id ? students.find((s) => s.id === log.student_id) : null;
+                      return (
                       <tr key={log.id}>
                         <td style={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}>{log.created_at.replace('T', ' ')}</td>
                         <td style={{ fontSize: '0.8125rem' }}>
@@ -1023,6 +1026,7 @@ export const AdminDashboard: React.FC = () => {
                           <span style={{ fontSize: '0.7rem', color: 'var(--gray-500)' }}>({log.actor_role})</span>
                         </td>
                         <td><span className="badge badge-info">{log.action}</span></td>
+                        <td style={{ fontSize: '0.78rem' }}>{stu ? `${stu.name} (${stu.roll_number})` : (log.student_id || '—')}</td>
                         <td style={{ fontSize: '0.78rem' }}>
                           {log.old_status || log.new_status
                             ? `${log.old_status ?? '—'} → ${log.new_status ?? '—'}`
@@ -1030,7 +1034,8 @@ export const AdminDashboard: React.FC = () => {
                         </td>
                         <td style={{ fontSize: '0.78rem', color: 'var(--gray-600)' }}>{log.reason || '—'}</td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>

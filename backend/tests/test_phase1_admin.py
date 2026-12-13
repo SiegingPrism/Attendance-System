@@ -40,3 +40,32 @@ def test_audit_logs_recorded_on_manual_mark(server):
     actions = [l["action"] for l in logs]
     assert "MANUAL_MARK" in actions
     assert "SESSION_CLOSED" in actions
+
+
+def test_roll_call_logs_per_student_audit_entries(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    faculty = login(server, "EMP-101", "password123", "FACULTY")
+
+    state = faculty.get("/api/state").json()
+    class_id = state["classes"][0]["id"]
+    enrolled = [e["student_id"] for e in state["enrollments"] if e["class_id"] == class_id][:2]
+    assert len(enrolled) == 2
+
+    res = faculty.post(
+        "/api/roll-call",
+        json={
+            "class_id": class_id,
+            "date": "2026-12-13",
+            "roster": [
+                {"student_id": enrolled[0], "status": "PRESENT"},
+                {"student_id": enrolled[1], "status": "ABSENT"},
+            ],
+        },
+    )
+    assert res.status_code == 200, res.text
+    sid = res.json()["session_id"]
+
+    logs = [l for l in admin.get("/api/audit-logs").json()["audit_logs"] if l["session_id"] == sid]
+    per_student = {l["student_id"]: l["new_status"] for l in logs if l["action"] == "ROLL_CALL_MARK"}
+    assert per_student == {enrolled[0]: "PRESENT", enrolled[1]: "ABSENT"}
+    assert any(l["action"] == "ROLL_CALL" for l in logs)
