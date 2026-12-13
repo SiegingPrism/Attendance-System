@@ -303,7 +303,7 @@ def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
             text = body.message.replace("{name}", stu["name"])
             status, error = deliver_alert(stu["email"], body.subject, text, student_id=stu["id"], channel=body.channel)
             conn.execute(
-                "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (new_id("ntf"), stu["id"], stu["email"], body.channel, body.subject, text, status, error, now_iso()),
             )
             sent += status == "SENT"

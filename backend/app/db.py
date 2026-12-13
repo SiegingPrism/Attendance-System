@@ -216,7 +216,8 @@ CREATE TABLE IF NOT EXISTS notifications (
     body TEXT NOT NULL,
     status TEXT NOT NULL,
     error TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    claimed_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -446,6 +447,7 @@ def transaction(write: bool = True) -> Iterator[Any]:
 # Columns added after the first release; created on older databases at startup.
 _ADDED_COLUMNS = {
     "records": {"face_distance": "REAL", "liveness": "TEXT"},
+    "notifications": {"claimed_at": "TEXT"},
 }
 
 

@@ -198,7 +198,8 @@ CREATE TABLE IF NOT EXISTS notifications (
     body TEXT NOT NULL,
     status TEXT NOT NULL,
     error TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    claimed_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (

@@ -50,14 +50,26 @@ def test_flush_queued_alerts_claims_rows_atomically(monkeypatch):
 
     with db.transaction() as conn:
         conn.execute(
-            "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
             ("ntf-claim-1", "stu-1", "a@b.com", "EARLY_WARNING", "Sub", "Body", "QUEUED", None, db.now_iso()),
+        )
+        # Fresh SENDING claim (not expired) and stale SENDING claim (expired).
+        conn.execute(
+            "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at, claimed_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("ntf-fresh-sending", "stu-1", "a@b.com", "EARLY_WARNING", "Sub", "Body", "SENDING", None, db.now_iso(), db.now_iso()),
+        )
+        conn.execute(
+            "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at, claimed_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("ntf-stale-sending", "stu-1", "a@b.com", "EARLY_WARNING", "Sub", "Body", "SENDING", None, db.now_iso(), "2020-01-01T00:00:00"),
         )
 
     item = [{"id": "ntf-claim-1", "student_id": "stu-1", "email": "a@b.com", "subject": "Sub", "body": "Body"}]
     services.flush_queued_alerts(item)
-    # A second flush (e.g. startup recovery) with the same item must not re-deliver.
+    # A second flush (e.g. startup recovery) with the same item must not re-deliver,
+    # while an expired SENDING claim must be recovered with the same notification ID.
     services.flush_queued_alerts(item)
     services.flush_queued_alerts()
 
     assert delivered.count("ntf-claim-1") == 1
+    assert delivered.count("ntf-stale-sending") == 1
+    assert "ntf-fresh-sending" not in delivered

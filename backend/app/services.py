@@ -310,7 +310,7 @@ def check_early_warnings(
             )
         ntf_id = new_id("ntf")
         conn.execute(
-            "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
             (ntf_id, sid, stu["email"], "EARLY_WARNING", subject, body, "QUEUED", None, now_iso()),
         )
         if pending_out is not None:
@@ -325,10 +325,17 @@ def check_early_warnings(
     return queued
 
 
-def flush_queued_alerts(pending: list[dict[str, Any]] | None = None) -> None:
-    """Atomically claim and deliver queued early-warning alerts, persisting each outcome immediately."""
+def flush_queued_alerts(pending: list[dict[str, Any]] | None = None, *, claim_ttl_seconds: int = 300) -> None:
+    """Atomically claim and deliver queued or stale SENDING early-warning alerts.
+
+    Reuses the same notification ID (`idempotency_key`) on retry. Webhook providers
+    can deduplicate via `Idempotency-Key`; SMTP `Message-ID` is best-effort only, so
+    recovering an expired `SENDING` claim can send a duplicate email if the prior
+    worker crashed after SMTP handoff but before persisting `SENT`.
+    """
     if not settings.smtp_host and not settings.alert_webhook_url:
         return
+    stale_cutoff = (datetime.now() - timedelta(seconds=claim_ttl_seconds)).isoformat(timespec="seconds")
     if pending is None:
         with transaction(write=False) as conn:
             pending = [
@@ -341,15 +348,23 @@ def flush_queued_alerts(pending: list[dict[str, Any]] | None = None) -> None:
                 }
                 for r in rows(
                     conn.execute(
-                        "SELECT id, student_id, recipient, subject, body FROM notifications WHERE channel = 'EARLY_WARNING' AND status = 'QUEUED'"
+                        """SELECT id, student_id, recipient, subject, body
+                           FROM notifications
+                           WHERE channel = 'EARLY_WARNING'
+                             AND (status = 'QUEUED' OR (status = 'SENDING' AND (claimed_at IS NULL OR claimed_at <= ?)))""",
+                        (stale_cutoff,),
                     ).fetchall()
                 )
             ]
     for item in pending:
+        claim_time = now_iso()
         with transaction() as conn:
             cur = conn.execute(
-                "UPDATE notifications SET status = 'SENDING' WHERE id = ? AND status = 'QUEUED'",
-                (item["id"],),
+                """UPDATE notifications
+                   SET status = 'SENDING', claimed_at = ?
+                   WHERE id = ?
+                     AND (status = 'QUEUED' OR (status = 'SENDING' AND (claimed_at IS NULL OR claimed_at <= ?)))""",
+                (claim_time, item["id"], stale_cutoff),
             )
             if cur.rowcount != 1:
                 continue
