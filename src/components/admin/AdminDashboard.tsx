@@ -1190,9 +1190,27 @@ export const AdminDashboard: React.FC = () => {
                 </select>
               </div>
 
-              <div className="alert alert-info" style={{ fontSize: '0.8125rem' }}>
+              <div className="alert alert-info" style={{ fontSize: '0.8125rem', marginBottom: '0.875rem' }}>
                 Changes apply immediately. Students below threshold will be flagged as defaulters.
               </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={async () => {
+                  const snapshot = await api<Record<string, unknown>>('GET', '/api/admin/backup');
+                  const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `attendpulse-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download size={14} /> Download Database Backup (JSON)
+              </button>
             </div>
 
             {/* Announcements */}

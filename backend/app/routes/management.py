@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
 from .. import face
-from ..db import use_postgres, new_id, now_iso, row, set_setting, transaction
+from ..db import use_postgres, new_id, now_iso, row, rows, set_setting, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles
 from ..security import generate_temp_password, hash_password
 from ..config import settings
@@ -571,3 +571,33 @@ def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_act
             enrolled += enroll_student_in_cohort(conn, stu)
             promoted += 1
     return {"promoted": promoted, "enrolled": enrolled}
+
+
+BACKUP_TABLES = (
+    "departments",
+    "subjects",
+    "faculty",
+    "students",
+    "classes",
+    "enrollments",
+    "sessions",
+    "records",
+    "correction_requests",
+    "leave_applications",
+    "academic_events",
+    "extra_classes",
+    "announcements",
+    "substitutions",
+    "settings",
+)
+
+
+@router.get("/admin/backup")
+def download_backup(actor: Actor = Depends(current_actor)):
+    """Export a JSON snapshot of attendance and academic data (excludes auth secrets/hashes)."""
+    require_roles(actor, "ADMIN")
+    tables: dict[str, list[dict]] = {}
+    with transaction(write=False) as conn:
+        for tbl in BACKUP_TABLES:
+            tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl}").fetchall())
+    return {"exported_at": now_iso(), "tables": tables}

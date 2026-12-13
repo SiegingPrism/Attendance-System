@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 import threading
 
 from fastapi import FastAPI, HTTPException, Request
@@ -49,6 +50,14 @@ async def lifespan(_: FastAPI):
         stop_event.set()
 
 
+logger = logging.getLogger("attendpulse")
+if settings.sentry_dsn:
+    try:
+        import sentry_sdk  # type: ignore[import-not-found]
+        sentry_sdk.init(dsn=settings.sentry_dsn, traces_sample_rate=0.1)
+    except ImportError:
+        logger.warning("SENTRY_DSN is set but sentry-sdk is not installed.")
+
 app = FastAPI(title="AttendPulse API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
@@ -67,6 +76,12 @@ async def validation_error(_: Request, exc: RequestValidationError):
     field = ".".join(str(p) for p in first.get("loc", [])[1:]) or "request"
     msg = str(first.get("msg", "Invalid input")).removeprefix("Value error, ")
     return JSONResponse(status_code=422, content={"detail": f"{field}: {msg}"})
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
 
 @app.middleware("http")

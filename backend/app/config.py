@@ -78,6 +78,7 @@ class Settings:
     smtp_password: str | None = os.environ.get("SMTP_PASSWORD") or None
     smtp_from: str = os.environ.get("SMTP_FROM", "attendance@college.edu")
     alert_webhook_url: str | None = os.environ.get("ALERT_WEBHOOK_URL") or None
+    sentry_dsn: str | None = os.environ.get("SENTRY_DSN") or None
 
     # Built frontend (npm run build) served at / when present.
     frontend_dist: Path = PROJECT_DIR / "dist"
