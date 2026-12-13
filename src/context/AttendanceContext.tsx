@@ -780,13 +780,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     (studentId: string) => {
       const enrolledClassIds = enrollments.filter((e) => e.student_id === studentId).map((e) => e.class_id);
       const studentRecords = records.filter((r) => r.student_id === studentId);
+      const allClassIds = Array.from(new Set([...enrolledClassIds, ...studentRecords.map((r) => r.class_id)]));
 
       let totalConducted = 0;
       let totalPresent = 0;
       let totalAbsent = 0;
       let totalExcused = 0;
 
-      const subjectStats: SubjectAttendanceStat[] = enrolledClassIds.map((classId) => {
+      const subjectStats: SubjectAttendanceStat[] = allClassIds.map((classId) => {
         const collegeClass = classes.find((c) => c.id === classId);
         const subject = subjects.find((s) => s.id === collegeClass?.subject_id);
         const faculty = facultyList.find((f) => f.id === collegeClass?.faculty_id);

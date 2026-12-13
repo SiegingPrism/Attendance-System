@@ -541,11 +541,25 @@ def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_act
     promoted = 0
     enrolled = 0
     with transaction() as conn:
+        targets: list[tuple[dict, str]] = []
         for sid in dict.fromkeys(body.student_ids):
             stu = row(conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone())
             if not stu:
                 continue
             new_div = (body.target_division or stu["division"]).strip().upper()
+            has_classes = conn.execute(
+                "SELECT 1 FROM classes WHERE semester = ? AND UPPER(division) = ?",
+                (body.target_semester, new_div),
+            ).fetchone()
+            if not has_classes:
+                raise HTTPException(
+                    400,
+                    f"No classes exist for Semester {body.target_semester} Division {new_div}. Create target classes before promoting.",
+                )
+            targets.append((stu, new_div))
+
+        for stu, new_div in targets:
+            sid = stu["id"]
             conn.execute(
                 "UPDATE students SET semester = ?, division = ? WHERE id = ?",
                 (body.target_semester, new_div, sid),

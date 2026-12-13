@@ -903,7 +903,7 @@ export const AdminDashboard: React.FC = () => {
                         .filter(Boolean)
                         .join(', ');
                       const dept = departments.find((d) => d.id === fac.department_id);
-                      const facSessions = sessions.filter((sess) => sess.faculty_id === fac.id).length;
+                      const facSessions = sessions.filter((sess) => sess.faculty_id === fac.id && sess.status === 'CLOSED').length;
                       return (
                         <tr key={fac.id}>
                           <td style={{ fontWeight: 700 }}>{fac.employee_id}</td>

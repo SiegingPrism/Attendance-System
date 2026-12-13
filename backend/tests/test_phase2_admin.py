@@ -29,3 +29,26 @@ def test_promote_students_updates_semester_and_enrollments(server):
     for s in sem3_students:
         assert updated[s["id"]]["semester"] == 5
         assert updated[s["id"]]["division"] == "A"
+
+
+def test_promote_students_rejects_missing_target_classes_without_deleting_enrollments(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    state = admin.get("/api/state").json()
+    stu = state["students"][0]
+    before_enr = [e for e in state["enrollments"] if e["student_id"] == stu["id"]]
+    assert len(before_enr) > 0
+
+    res = admin.post(
+        "/api/students/promote",
+        json={
+            "student_ids": [stu["id"]],
+            "target_semester": 8,
+            "target_division": "Z",
+            "replace_enrollments": True,
+        },
+    )
+    assert res.status_code == 400, res.text
+
+    after = admin.get("/api/state").json()
+    after_enr = [e for e in after["enrollments"] if e["student_id"] == stu["id"]]
+    assert len(after_enr) == len(before_enr)
