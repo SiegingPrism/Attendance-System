@@ -42,10 +42,13 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   const [result, setResult] = useState<EnrollmentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [consentGiven, setConsentGiven] = useState(false);
+  const [consentTargetId, setConsentTargetId] = useState<string | null>(null);
+  const consentGiven = !!target && consentTargetId === target.id;
   const [deleting, setDeleting] = useState(false);
+  const cameraReqRef = useRef(0);
 
   const stopCamera = useCallback(() => {
+    cameraReqRef.current += 1;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -53,18 +56,24 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
 
   const startCamera = useCallback(async () => {
     setCameraError(null);
+    stopCamera();
+    const reqId = ++cameraReqRef.current;
     try {
-      stopCamera();
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
+      if (cameraReqRef.current !== reqId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
     } catch {
+      if (cameraReqRef.current !== reqId) return;
       setCameraError(
         window.isSecureContext
           ? 'Camera unavailable or permission denied. Allow camera access and try again.'
@@ -151,6 +160,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   const handleCancel = () => {
     abortRef.current?.abort();
     stopCamera();
+    setConsentTargetId(null);
     onClose();
   };
 
@@ -162,6 +172,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     try {
       await removeStudentFace(target.id);
       stopCamera();
+      setConsentTargetId(null);
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -215,7 +226,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               {forSomeoneElse ? `${target.name} can now be recognised` : 'You can now be recognised'} by classroom
               cameras. In class, glance at the camera and turn your head a little when your teacher asks.
             </p>
-            <button className="btn btn-primary btn-sm" style={{ marginTop: '1rem' }} onClick={onClose}>
+            <button className="btn btn-primary btn-sm" style={{ marginTop: '1rem' }} onClick={handleCancel}>
               Done
             </button>
           </div>
@@ -361,7 +372,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               <input
                 type="checkbox"
                 checked={consentGiven}
-                onChange={(e) => setConsentGiven(e.target.checked)}
+                onChange={(e) => setConsentTargetId(e.target.checked ? target.id : null)}
                 disabled={phase === 'capturing' || saving}
                 style={{ marginTop: 2 }}
               />
