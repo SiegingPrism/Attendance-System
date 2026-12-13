@@ -388,6 +388,24 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
                 ts,
             ))
             count += 1
+        # Anyone enrolled but missing from the roster is absent (or excused on leave).
+        omitted: list[tuple[str, str]] = []
+        finalize_absences(conn, sess, out_marked=omitted)
+        for sid, st in omitted:
+            audit_rows.append((
+                new_id("aud"),
+                user.get("id", "system"),
+                user.get("name", "System"),
+                user.get("role", "SYSTEM"),
+                "ROLL_CALL_MARK",
+                sid,
+                sess["id"],
+                cls["id"],
+                None,
+                st,
+                "Omitted from roll-call roster",
+                ts,
+            ))
         if audit_rows:
             conn.executemany(
                 """INSERT INTO audit_logs
@@ -395,7 +413,5 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 audit_rows,
             )
-        # Anyone enrolled but missing from the roster is absent (or excused on leave).
-        finalize_absences(conn, sess)
-        log_audit(conn, actor, "ROLL_CALL", session_id=sess["id"], class_id=cls["id"], reason=f"recorded={count}")
+        log_audit(conn, actor, "ROLL_CALL", session_id=sess["id"], class_id=cls["id"], reason=f"recorded={count}, omitted={len(omitted)}")
     return {"recorded_count": count, "session_id": sess["id"]}

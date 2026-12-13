@@ -136,7 +136,11 @@ def upsert_record(
     return rec
 
 
-def finalize_absences(conn: sqlite3.Connection, session: dict[str, Any]) -> int:
+def finalize_absences(
+    conn: sqlite3.Connection,
+    session: dict[str, Any],
+    out_marked: list[tuple[str, str]] | None = None,
+) -> int:
     """Every enrolled student without a record gets ABSENT (or EXCUSED if on approved leave)."""
     day = session["start_time"][:10]
     have = {r[0] for r in conn.execute("SELECT student_id FROM records WHERE session_id = ?", (session["id"],))}
@@ -149,6 +153,8 @@ def finalize_absences(conn: sqlite3.Connection, session: dict[str, Any]) -> int:
             "INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method) VALUES (?,?,?,?,?,?, 'MANUAL')",
             (new_id("rec"), session["id"], sid, session["class_id"], status, now_iso()),
         )
+        if out_marked is not None:
+            out_marked.append((sid, status))
         count += 1
     return count
 
