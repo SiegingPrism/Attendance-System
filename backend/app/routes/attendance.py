@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -124,13 +125,14 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     pending_alerts: list[dict] = []
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
-        # One live session per faculty member: close their previous one properly.
+        acting_faculty_id = actor.faculty["id"] if (actor.role == "FACULTY" and actor.faculty) else cls["faculty_id"]
+        # One live session per acting instructor: close only their own previous active sessions.
         for old in conn.execute(
-            "SELECT * FROM sessions WHERE status = 'ACTIVE' AND faculty_id = ?", (cls["faculty_id"],)
+            "SELECT * FROM sessions WHERE status = 'ACTIVE' AND faculty_id = ?", (acting_faculty_id,)
         ).fetchall():
             close_session(conn, dict(old), pending_alerts=pending_alerts)
         sess = {
-            "id": new_id("sess"), "class_id": cls["id"], "faculty_id": cls["faculty_id"], "start_time": now_iso(),
+            "id": new_id("sess"), "class_id": cls["id"], "faculty_id": acting_faculty_id, "start_time": now_iso(),
             "end_time": None, "status": "ACTIVE", "topic": (body.topic or "").strip() or None, "mode": body.mode,
             "require_location": int(body.require_location),
             "latitude": body.latitude if body.require_location else None,
@@ -142,7 +144,8 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
                :mode, :require_location, :latitude, :longitude, :radius_m)""",
             sess,
         )
-    flush_queued_alerts(pending_alerts)
+    if pending_alerts:
+        threading.Thread(target=flush_queued_alerts, args=(pending_alerts,), daemon=True).start()
     return session_out(sess)
 
 
@@ -159,7 +162,8 @@ def end_session(session_id: str, actor: Actor = Depends(current_actor)):
             "SELECT COUNT(*) FROM records WHERE session_id = ? AND status IN ('PRESENT','LATE')", (session_id,)
         ).fetchone()[0]
         log_audit(conn, actor, "SESSION_CLOSED", session_id=session_id, class_id=sess["class_id"], reason=f"present={present}, absent={absent}")
-    flush_queued_alerts(pending_alerts)
+    if pending_alerts:
+        threading.Thread(target=flush_queued_alerts, args=(pending_alerts,), daemon=True).start()
     return {"ok": True, "present": present, "marked_absent": absent}
 
 

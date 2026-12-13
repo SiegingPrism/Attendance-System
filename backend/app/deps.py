@@ -81,7 +81,14 @@ def require_roles(actor: Actor, *roles: str) -> None:
         raise HTTPException(403, "You do not have permission to do that.")
 
 
-def require_class_access(conn: sqlite3.Connection, actor: Actor, class_id: str, *, on_date: str | None = None) -> dict[str, Any]:
+def require_class_access(
+    conn: sqlite3.Connection,
+    actor: Actor,
+    class_id: str,
+    *,
+    on_date: str | None = None,
+    allow_substitute: bool = True,
+) -> dict[str, Any]:
     """Admins may act on any class, faculty on classes they teach, or substitutes on their assigned date."""
     cls = row(conn.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone())
     if not cls:
@@ -91,13 +98,14 @@ def require_class_access(conn: sqlite3.Connection, actor: Actor, class_id: str, 
     if actor.role == "FACULTY" and actor.faculty:
         if cls["faculty_id"] == actor.faculty["id"]:
             return cls
-        target_date = on_date or now_iso()[:10]
-        sub = conn.execute(
-            "SELECT 1 FROM substitutions WHERE class_id = ? AND substitute_faculty_id = ? AND date = ?",
-            (class_id, actor.faculty["id"], target_date),
-        ).fetchone()
-        if sub:
-            return cls
+        if allow_substitute:
+            target_date = on_date or now_iso()[:10]
+            sub = conn.execute(
+                "SELECT 1 FROM substitutions WHERE class_id = ? AND substitute_faculty_id = ? AND date = ?",
+                (class_id, actor.faculty["id"], target_date),
+            ).fetchone()
+            if sub:
+                return cls
     raise HTTPException(403, "You can only manage classes you teach.")
 
 

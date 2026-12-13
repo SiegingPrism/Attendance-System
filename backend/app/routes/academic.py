@@ -75,7 +75,9 @@ def review_correction(request_id: str, body: ReviewIn, actor: Actor = Depends(cu
         req = row(conn.execute("SELECT * FROM correction_requests WHERE id = ?", (request_id,)).fetchone())
         if not req:
             raise HTTPException(404, "Request not found.")
-        require_class_access(conn, actor, req["class_id"])
+        target_sess = get_session(conn, req["session_id"]) if req["session_id"] else None
+        corr_date = target_sess["start_time"][:10] if target_sess else req["date"]
+        require_class_access(conn, actor, req["class_id"], on_date=corr_date)
         if req["status"] != "PENDING":
             raise HTTPException(409, "This request was already reviewed.")
         conn.execute(
@@ -236,7 +238,7 @@ class ExtraClassIn(BaseModel):
 def schedule_extra_class(body: ExtraClassIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction() as conn:
-        cls = require_class_access(conn, actor, body.class_id)
+        cls = require_class_access(conn, actor, body.class_id, allow_substitute=False)
         extra = {**body.model_dump(), "id": new_id("extra"), "faculty_id": cls["faculty_id"], "is_conducted": 0}
         conn.execute(
             """INSERT INTO extra_classes VALUES (:id, :class_id, :faculty_id, :date, :start_time, :end_time, :room,
@@ -347,7 +349,7 @@ class SubstitutionIn(BaseModel):
 def assign_substitute(body: SubstitutionIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "FACULTY")
     with transaction() as conn:
-        cls = require_class_access(conn, actor, body.class_id)
+        cls = require_class_access(conn, actor, body.class_id, allow_substitute=False)
         sub_fac = row(conn.execute("SELECT id, name FROM faculty WHERE id = ?", (body.substitute_faculty_id,)).fetchone())
         if not sub_fac:
             raise HTTPException(404, "Substitute faculty not found.")
@@ -376,7 +378,7 @@ def cancel_substitution(sub_id: str, actor: Actor = Depends(current_actor)):
         entry = row(conn.execute("SELECT * FROM substitutions WHERE id = ?", (sub_id,)).fetchone())
         if not entry:
             raise HTTPException(404, "Substitution not found.")
-        require_class_access(conn, actor, entry["class_id"])
+        require_class_access(conn, actor, entry["class_id"], allow_substitute=False)
         conn.execute("DELETE FROM substitutions WHERE id = ?", (sub_id,))
     return {"ok": True}
 

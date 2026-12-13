@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import threading
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -13,6 +14,7 @@ from .config import settings, validate_environment
 from .db import init_schema, transaction, use_postgres
 from .routes import academic, attendance, auth, management, state
 from .seed import is_empty, seed_database
+from .services import flush_queued_alerts
 
 
 @asynccontextmanager
@@ -29,6 +31,8 @@ async def lifespan(_: FastAPI):
         if is_empty(conn):
             seed_database(conn)
             print("[AttendPulse] New database created with demo data.")
+    if settings.smtp_host or settings.alert_webhook_url:
+        threading.Thread(target=flush_queued_alerts, daemon=True).start()
     yield
 
 

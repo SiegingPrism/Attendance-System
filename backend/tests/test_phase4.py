@@ -11,7 +11,9 @@ def test_substitute_faculty_can_manage_substituted_class(server):
     fac2 = login(server, "EMP-102", "password123", "FACULTY")
 
     state1 = fac1.get("/api/state").json()
-    fac1_class = next(c for c in state1["classes"] if c["faculty_id"] == state1["me"]["faculty_id"])
+    fac1_classes = [c for c in state1["classes"] if c["faculty_id"] == state1["me"]["faculty_id"]]
+    assert len(fac1_classes) >= 2
+    fac1_class, fac1_other_class = fac1_classes[0], fac1_classes[1]
     fac2_id = fac2.get("/api/state").json()["me"]["faculty_id"]
     today = datetime.now().strftime("%Y-%m-%d")
 
@@ -22,11 +24,24 @@ def test_substitute_faculty_can_manage_substituted_class(server):
     assert sub.status_code == 200, sub.text
     sub_id = sub.json()["id"]
 
+    # Regular instructor has an active session in another class; substitute starting a session must NOT close it.
+    fac1_live = fac1.post("/api/sessions", json={"class_id": fac1_other_class["id"], "mode": "QR"})
+    assert fac1_live.status_code == 200, fac1_live.text
+
     # Substitute faculty can now start and close a session for fac1's class today.
     sess = fac2.post("/api/sessions", json={"class_id": fac1_class["id"], "mode": "QR"})
     assert sess.status_code == 200, sess.text
+    assert sess.json()["faculty_id"] == fac2_id
+
+    fac1_after = fac1.get("/api/state").json()["sessions"]
+    assert any(s["id"] == fac1_live.json()["id"] and s["status"] == "ACTIVE" for s in fac1_after)
+    fac1.post(f"/api/sessions/{fac1_live.json()['id']}/close")
+
     closed = fac2.post(f"/api/sessions/{sess.json()['id']}/close")
     assert closed.status_code == 200, closed.text
+
+    # Substitute faculty cannot cancel the substitution or assign another substitute.
+    assert fac2.delete(f"/api/substitutions/{sub_id}").status_code == 403
 
     # Substitute faculty cannot submit roll call for a date they are not assigned to.
     other_date_rc = fac2.post(

@@ -303,9 +303,27 @@ def check_early_warnings(
     return queued
 
 
-def flush_queued_alerts(pending: list[dict[str, Any]]) -> None:
-    """Deliver queued early-warning alerts after the attendance transaction commits."""
-    if not pending or (not settings.smtp_host and not settings.alert_webhook_url):
+def flush_queued_alerts(pending: list[dict[str, Any]] | None = None) -> None:
+    """Deliver queued early-warning alerts after commit (or resume any QUEUED rows on startup)."""
+    if not settings.smtp_host and not settings.alert_webhook_url:
+        return
+    if pending is None:
+        with transaction(write=False) as conn:
+            pending = [
+                {
+                    "id": r["id"],
+                    "student_id": r["student_id"],
+                    "email": r["recipient"],
+                    "subject": r["subject"],
+                    "body": r["body"],
+                }
+                for r in rows(
+                    conn.execute(
+                        "SELECT id, student_id, recipient, subject, body FROM notifications WHERE channel = 'EARLY_WARNING' AND status = 'QUEUED'"
+                    ).fetchall()
+                )
+            ]
+    if not pending:
         return
     updates: list[tuple[str, str | None, str]] = []
     for item in pending:
