@@ -28,6 +28,13 @@ def test_substitute_faculty_can_manage_substituted_class(server):
     closed = fac2.post(f"/api/sessions/{sess.json()['id']}/close")
     assert closed.status_code == 200, closed.text
 
+    # Substitute faculty cannot submit roll call for a date they are not assigned to.
+    other_date_rc = fac2.post(
+        "/api/roll-call",
+        json={"class_id": fac1_class["id"], "date": "2020-01-01", "roster": []},
+    )
+    assert other_date_rc.status_code == 403
+
     deleted = fac1.delete(f"/api/substitutions/{sub_id}")
     assert deleted.status_code == 200
 

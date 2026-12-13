@@ -81,8 +81,8 @@ def require_roles(actor: Actor, *roles: str) -> None:
         raise HTTPException(403, "You do not have permission to do that.")
 
 
-def require_class_access(conn: sqlite3.Connection, actor: Actor, class_id: str) -> dict[str, Any]:
-    """Admins may act on any class, faculty only on classes they teach."""
+def require_class_access(conn: sqlite3.Connection, actor: Actor, class_id: str, *, on_date: str | None = None) -> dict[str, Any]:
+    """Admins may act on any class, faculty on classes they teach, or substitutes on their assigned date."""
     cls = row(conn.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone())
     if not cls:
         raise HTTPException(404, "Class not found.")
@@ -91,10 +91,10 @@ def require_class_access(conn: sqlite3.Connection, actor: Actor, class_id: str) 
     if actor.role == "FACULTY" and actor.faculty:
         if cls["faculty_id"] == actor.faculty["id"]:
             return cls
-        today = now_iso()[:10]
+        target_date = on_date or now_iso()[:10]
         sub = conn.execute(
             "SELECT 1 FROM substitutions WHERE class_id = ? AND substitute_faculty_id = ? AND date = ?",
-            (class_id, actor.faculty["id"], today),
+            (class_id, actor.faculty["id"], target_date),
         ).fetchone()
         if sub:
             return cls

@@ -19,6 +19,9 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.extra_classes,
   public.announcements,
   public.settings,
-  public.notifications
+  public.notifications,
+  public.audit_logs,
+  public.substitutions,
+  public.parent_tokens
 FROM PUBLIC, anon, authenticated;
 COMMIT;

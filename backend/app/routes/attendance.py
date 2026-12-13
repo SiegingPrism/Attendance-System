@@ -15,7 +15,7 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    close_session, finalize_absences, get_session, is_enrolled, log_audit, session_out, subject_name_for_class, upsert_record,
+    close_session, finalize_absences, flush_queued_alerts, get_session, is_enrolled, log_audit, session_out, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
@@ -109,7 +109,7 @@ def _owned_session(conn, actor: Actor, session_id: str) -> dict:
     sess = get_session(conn, session_id)
     if not sess:
         raise HTTPException(404, "Session not found.")
-    require_class_access(conn, actor, sess["class_id"])
+    require_class_access(conn, actor, sess["class_id"], on_date=sess["start_time"][:10])
     return sess
 
 
@@ -121,13 +121,14 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     if body.require_location and (body.latitude is None or body.longitude is None):
         raise HTTPException(400, "Location check needs the classroom's location. Allow location access and try again.")
+    pending_alerts: list[dict] = []
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
         # One live session per faculty member: close their previous one properly.
         for old in conn.execute(
             "SELECT * FROM sessions WHERE status = 'ACTIVE' AND faculty_id = ?", (cls["faculty_id"],)
         ).fetchall():
-            close_session(conn, dict(old))
+            close_session(conn, dict(old), pending_alerts=pending_alerts)
         sess = {
             "id": new_id("sess"), "class_id": cls["id"], "faculty_id": cls["faculty_id"], "start_time": now_iso(),
             "end_time": None, "status": "ACTIVE", "topic": (body.topic or "").strip() or None, "mode": body.mode,
@@ -141,21 +142,24 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
                :mode, :require_location, :latitude, :longitude, :radius_m)""",
             sess,
         )
+    flush_queued_alerts(pending_alerts)
     return session_out(sess)
 
 
 @router.post("/sessions/{session_id}/close")
 def end_session(session_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    pending_alerts: list[dict] = []
     with transaction() as conn:
         sess = _owned_session(conn, actor, session_id)
         if sess["status"] != "ACTIVE":
             raise HTTPException(409, "This session is already closed.")
-        absent = close_session(conn, sess)
+        absent = close_session(conn, sess, pending_alerts=pending_alerts)
         present = conn.execute(
             "SELECT COUNT(*) FROM records WHERE session_id = ? AND status IN ('PRESENT','LATE')", (session_id,)
         ).fetchone()[0]
         log_audit(conn, actor, "SESSION_CLOSED", session_id=session_id, class_id=sess["class_id"], reason=f"present={present}, absent={absent}")
+    flush_queued_alerts(pending_alerts)
     return {"ok": True, "present": present, "marked_absent": absent}
 
 
@@ -354,7 +358,7 @@ def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
 def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction() as conn:
-        cls = require_class_access(conn, actor, body.class_id)
+        cls = require_class_access(conn, actor, body.class_id, on_date=body.date)
         req_key = (body.request_id or "").strip()
         if req_key:
             digest = hashlib.sha256(f"{actor.user['id']}:{req_key}".encode()).hexdigest()[:24]

@@ -75,7 +75,9 @@ def get_state(actor: Actor = Depends(current_actor)):
     elif actor.role == "FACULTY":
         fid = actor.faculty["id"]
         today = now_iso()[:10]
-        my_classes = "SELECT id FROM classes WHERE faculty_id = ? UNION SELECT class_id AS id FROM substitutions WHERE substitute_faculty_id = ? AND date = ?"
+        own_classes = "SELECT id FROM classes WHERE faculty_id = ?"
+        sub_classes = "SELECT class_id FROM substitutions WHERE substitute_faculty_id = ? AND date = ?"
+        my_classes = f"{own_classes} UNION {sub_classes}"
         my_students = f"SELECT student_id FROM enrollments WHERE class_id IN ({my_classes})"
         fparams = (fid, fid, today)
         tasks.update({
@@ -84,10 +86,24 @@ def get_state(actor: Actor = Depends(current_actor)):
             ),
             "enrollments": lambda c: all_rows(c, f"SELECT * FROM enrollments WHERE class_id IN ({my_classes})", fparams),
             "sessions": lambda c: [session_out(s) for s in all_rows(
-                c, f"SELECT * FROM sessions WHERE class_id IN ({my_classes}) ORDER BY start_time DESC", fparams)],
-            "records": lambda c: all_rows(c, f"SELECT * FROM records WHERE class_id IN ({my_classes})", fparams),
+                c,
+                f"""SELECT * FROM sessions
+                    WHERE class_id IN ({own_classes})
+                       OR (class_id IN ({sub_classes}) AND substr(start_time, 1, 10) = ?)
+                    ORDER BY start_time DESC""",
+                (fid, fid, today, today),
+            )],
+            "records": lambda c: all_rows(
+                c,
+                f"""SELECT * FROM records
+                    WHERE class_id IN ({own_classes})
+                       OR session_id IN (
+                           SELECT id FROM sessions WHERE class_id IN ({sub_classes}) AND substr(start_time, 1, 10) = ?
+                       )""",
+                (fid, fid, today, today),
+            ),
             "correction_requests": lambda c: all_rows(
-                c, f"SELECT * FROM correction_requests WHERE class_id IN ({my_classes}) ORDER BY created_at DESC", fparams),
+                c, f"SELECT * FROM correction_requests WHERE class_id IN ({own_classes}) ORDER BY created_at DESC", (fid,)),
             "leave_applications": lambda c: all_rows(
                 c, f"SELECT * FROM leave_applications WHERE student_id IN ({my_students}) ORDER BY applied_at DESC", fparams),
         })

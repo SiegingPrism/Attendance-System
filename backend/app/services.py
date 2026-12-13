@@ -11,7 +11,7 @@ from typing import Any
 import urllib.request
 
 from .config import settings
-from .db import get_setting, new_id, now_iso, row, rows
+from .db import get_setting, new_id, now_iso, row, rows, transaction
 
 # ── Serializers (shape matches src/types/index.ts) ───────────────────────────
 
@@ -214,7 +214,12 @@ def deliver_alert(to_email: str, subject: str, body: str, *, student_id: str | N
     return status, error
 
 
-def check_early_warnings(conn: sqlite3.Connection, class_id: str) -> int:
+def check_early_warnings(
+    conn: sqlite3.Connection,
+    class_id: str,
+    *,
+    pending_out: list[dict[str, Any]] | None = None,
+) -> int:
     """Queue automated early-warning notices for enrolled students below threshold + 5%."""
     sids = enrolled_student_ids(conn, class_id)
     if not sids:
@@ -281,19 +286,51 @@ def check_early_warnings(conn: sqlite3.Connection, class_id: str) -> int:
                 f"Hi {stu['name']}, your overall attendance is {pct}% ({attended}/{total}), "
                 f"close to the {target_pct}% minimum. Avoid missing upcoming lectures."
             )
-        status, error = deliver_alert(stu["email"], subject, body, student_id=sid, channel="EARLY_WARNING")
+        ntf_id = new_id("ntf")
         conn.execute(
             "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
-            (new_id("ntf"), sid, stu["email"], "EARLY_WARNING", subject, body, status, error, now_iso()),
+            (ntf_id, sid, stu["email"], "EARLY_WARNING", subject, body, "QUEUED", None, now_iso()),
         )
+        if pending_out is not None:
+            pending_out.append({
+                "id": ntf_id,
+                "student_id": sid,
+                "email": stu["email"],
+                "subject": subject,
+                "body": body,
+            })
         queued += 1
     return queued
 
 
-def close_session(conn: sqlite3.Connection, session: dict[str, Any]) -> int:
+def flush_queued_alerts(pending: list[dict[str, Any]]) -> None:
+    """Deliver queued early-warning alerts after the attendance transaction commits."""
+    if not pending or (not settings.smtp_host and not settings.alert_webhook_url):
+        return
+    updates: list[tuple[str, str | None, str]] = []
+    for item in pending:
+        status, error = deliver_alert(
+            item["email"],
+            item["subject"],
+            item["body"],
+            student_id=item["student_id"],
+            channel="EARLY_WARNING",
+        )
+        updates.append((status, error, item["id"]))
+    with transaction() as conn:
+        for status, error, ntf_id in updates:
+            conn.execute("UPDATE notifications SET status = ?, error = ? WHERE id = ?", (status, error, ntf_id))
+
+
+def close_session(
+    conn: sqlite3.Connection,
+    session: dict[str, Any],
+    *,
+    pending_alerts: list[dict[str, Any]] | None = None,
+) -> int:
     conn.execute("UPDATE sessions SET status = 'CLOSED', end_time = ? WHERE id = ?", (now_iso(), session["id"]))
     absent = finalize_absences(conn, session)
-    check_early_warnings(conn, session["class_id"])
+    check_early_warnings(conn, session["class_id"], pending_out=pending_alerts)
     return absent
 
 
