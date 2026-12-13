@@ -263,6 +263,14 @@ export interface AcademicEvent {
   created_by: string; // 'Academic Dean Office' or faculty name
 }
 
+export interface StudentNotification {
+  id: string;
+  subject: string;
+  body: string;
+  channel: string;
+  created_at: string;
+}
+
 export interface ExtraClassSchedule {
   id: string;
   class_id: string;

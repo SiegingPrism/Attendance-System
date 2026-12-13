@@ -1,3 +1,5 @@
+import type { AcademicEvent, CollegeClass, ExtraClassSchedule } from '../types';
+
 export interface CalculationResult {
   conducted: number;
   present: number;
@@ -72,4 +74,116 @@ export function calculateAttendanceMetrics(
       } without missing to reach ${Math.round(threshold * 100)}%.`,
     };
   }
+}
+
+export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+
+export interface SimulationResult {
+  projectedPresent: number;
+  projectedTotal: number;
+  projectedPercentage: number;
+  maxAchievablePercentage: number;
+  classesNeeded: number;
+  riskLevel: RiskLevel;
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Estimates upcoming lectures over the next `weeksAhead` weeks for the given
+ * classes, excluding holidays/events that affect attendance and adding
+ * scheduled (not yet conducted) extra classes.
+ */
+export function estimateUpcomingLectures(
+  classes: CollegeClass[],
+  academicEvents: AcademicEvent[],
+  extraClasses: ExtraClassSchedule[],
+  weeksAhead = 4,
+): { total: number; holidaysExcluded: number; extraIncluded: number } {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const end = new Date(today);
+  end.setDate(end.getDate() + weeksAhead * 7);
+
+  const classIds = new Set(classes.map((c) => c.id));
+  const holidayDates = new Set<string>();
+  for (const ev of academicEvents) {
+    if (!ev.affects_attendance) continue;
+    const cur = new Date(`${ev.start_date}T00:00:00`);
+    const last = new Date(`${ev.end_date}T00:00:00`);
+    while (cur <= last) {
+      holidayDates.add(cur.toISOString().slice(0, 10));
+      cur.setDate(cur.getDate() + 1);
+    }
+  }
+
+  let scheduled = 0;
+  let holidaysExcluded = 0;
+  const cursor = new Date(today);
+  cursor.setDate(cursor.getDate() + 1);
+  while (cursor <= end) {
+    const dayName = WEEKDAYS[cursor.getDay()];
+    const dayIso = cursor.toISOString().slice(0, 10);
+    const dayClasses = classes.filter(
+      (c) => c.day_of_week.toLowerCase() === dayName.toLowerCase(),
+    ).length;
+    if (dayClasses > 0) {
+      if (holidayDates.has(dayIso)) {
+        holidaysExcluded += dayClasses;
+      } else {
+        scheduled += dayClasses;
+      }
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  const todayIso = today.toISOString().slice(0, 10);
+  const extraIncluded = extraClasses.filter(
+    (ec) => !ec.is_conducted && classIds.has(ec.class_id) && ec.date >= todayIso,
+  ).length;
+
+  return {
+    total: Math.max(0, scheduled + extraIncluded),
+    holidaysExcluded,
+    extraIncluded,
+  };
+}
+
+/**
+ * Simulates semester-end attendance given planned attendance out of upcoming lectures.
+ */
+export function simulateAttendance(
+  present: number,
+  conducted: number,
+  upcomingLectures: number,
+  plannedAttend: number,
+  threshold = 0.75,
+): SimulationResult {
+  const clampedPlan = Math.max(0, Math.min(upcomingLectures, plannedAttend));
+  const projectedPresent = present + clampedPlan;
+  const projectedTotal = conducted + upcomingLectures;
+  const projectedPercentage =
+    projectedTotal > 0 ? Math.round((projectedPresent / projectedTotal) * 1000) / 10 : 100;
+  const maxAchievablePercentage =
+    projectedTotal > 0
+      ? Math.round(((present + upcomingLectures) / projectedTotal) * 1000) / 10
+      : 100;
+
+  const base = calculateAttendanceMetrics(present, conducted, threshold);
+  const targetPct = threshold * 100;
+  let riskLevel: RiskLevel = 'LOW';
+  if (projectedPercentage < targetPct) {
+    riskLevel = 'HIGH';
+  } else if (projectedPercentage < targetPct + 5) {
+    riskLevel = 'MEDIUM';
+  }
+
+  return {
+    projectedPresent,
+    projectedTotal,
+    projectedPercentage,
+    maxAchievablePercentage,
+    classesNeeded: base.requiredAttend,
+    riskLevel,
+  };
 }

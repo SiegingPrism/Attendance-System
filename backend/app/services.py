@@ -1,11 +1,13 @@
 """Attendance business rules shared by several routes, plus row serializers."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+import math
 import sqlite3
 from typing import Any
 
 from .config import settings
-from .db import new_id, now_iso, row, rows
+from .db import get_setting, new_id, now_iso, row, rows
 
 # ── Serializers (shape matches src/types/index.ts) ───────────────────────────
 
@@ -151,9 +153,80 @@ def finalize_absences(conn: sqlite3.Connection, session: dict[str, Any]) -> int:
     return count
 
 
+def check_early_warnings(conn: sqlite3.Connection, class_id: str) -> int:
+    """Queue automated early-warning notices for enrolled students below threshold + 5%."""
+    sids = enrolled_student_ids(conn, class_id)
+    if not sids:
+        return 0
+    threshold = float(get_setting(conn, "min_attendance_threshold", 0.75))
+    warn_cutoff = threshold + 0.05
+    placeholders = ", ".join("?" for _ in sids)
+    stats = conn.execute(
+        f"""SELECT student_id,
+                   SUM(CASE WHEN status IN ('PRESENT', 'LATE', 'EXCUSED') THEN 1 ELSE 0 END) AS attended,
+                   COUNT(*) AS total
+            FROM records
+            WHERE student_id IN ({placeholders})
+            GROUP BY student_id""",
+        tuple(sids),
+    ).fetchall()
+
+    recent_cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+    recent = {
+        r[0]
+        for r in conn.execute(
+            f"SELECT DISTINCT student_id FROM notifications WHERE channel = 'EARLY_WARNING' AND created_at >= ? AND student_id IN ({placeholders})",
+            (recent_cutoff, *sids),
+        ).fetchall()
+    }
+    students_by_id = {
+        r["id"]: r
+        for r in rows(
+            conn.execute(f"SELECT id, name, email FROM students WHERE id IN ({placeholders})", tuple(sids)).fetchall()
+        )
+    }
+
+    queued = 0
+    target_pct = round(threshold * 100)
+    for st in stats:
+        sid = st["student_id"]
+        total = int(st["total"] or 0)
+        attended = int(st["attended"] or 0)
+        if total < 5 or sid in recent:
+            continue
+        ratio = attended / total
+        if ratio >= warn_cutoff:
+            continue
+        stu = students_by_id.get(sid)
+        if not stu:
+            continue
+        pct = round(ratio * 100, 1)
+        if ratio < threshold:
+            needed = max(1, math.ceil((threshold * total - attended) / (1 - threshold) - 1e-9))
+            subject = f"Attendance Alert: {pct}% (below {target_pct}%)"
+            body = (
+                f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({attended}/{total}). "
+                f"Attend the next {needed} consecutive classes to recover to {target_pct}%."
+            )
+        else:
+            subject = f"Early Warning: Attendance at {pct}% (nearing {target_pct}%)"
+            body = (
+                f"Hi {stu['name']}, your overall attendance is {pct}% ({attended}/{total}), "
+                f"close to the {target_pct}% minimum. Avoid missing upcoming lectures."
+            )
+        conn.execute(
+            "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,?)",
+            (new_id("ntf"), sid, stu["email"], "EARLY_WARNING", subject, body, "QUEUED", None, now_iso()),
+        )
+        queued += 1
+    return queued
+
+
 def close_session(conn: sqlite3.Connection, session: dict[str, Any]) -> int:
     conn.execute("UPDATE sessions SET status = 'CLOSED', end_time = ? WHERE id = ?", (now_iso(), session["id"]))
-    return finalize_absences(conn, session)
+    absent = finalize_absences(conn, session)
+    check_early_warnings(conn, session["class_id"])
+    return absent
 
 
 def get_session(conn: sqlite3.Connection, session_id: str) -> dict[str, Any] | None:

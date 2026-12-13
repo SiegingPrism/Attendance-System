@@ -106,6 +106,8 @@ def get_state(actor: Actor = Depends(current_actor)):
                 c, "SELECT * FROM correction_requests WHERE student_id = ? ORDER BY created_at DESC", (sid,)),
             "leave_applications": lambda c: all_rows(
                 c, "SELECT * FROM leave_applications WHERE student_id = ? ORDER BY applied_at DESC", (sid,)),
+            "notifications": lambda c: all_rows(
+                c, "SELECT id, subject, body, channel, created_at FROM notifications WHERE student_id = ? ORDER BY created_at DESC LIMIT 10", (sid,)),
         })
         res = _run_queries(tasks)
         res["users"] = [actor.user]
@@ -138,4 +140,5 @@ def get_state(actor: Actor = Depends(current_actor)):
         "records": res["records"],
         "correction_requests": res["correction_requests"],
         "leave_applications": res["leave_applications"],
+        "notifications": res.get("notifications", []),
     }

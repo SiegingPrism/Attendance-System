@@ -23,6 +23,7 @@ import {
   FaceFrame,
   FaceIdentity,
   LeaveApplication,
+  StudentNotification,
   LeaveType,
   OverallAttendanceSummary,
   SessionQR,
@@ -48,6 +49,7 @@ interface ServerState {
   records: AttendanceRecord[];
   correction_requests: CorrectionRequest[];
   leave_applications: LeaveApplication[];
+  notifications?: StudentNotification[];
   academic_events: AcademicEvent[];
   extra_classes: ExtraClassSchedule[];
   announcements: Announcement[];
@@ -130,6 +132,7 @@ interface AttendanceContextType {
   academicEvents: AcademicEvent[];
   extraClasses: ExtraClassSchedule[];
   announcements: Announcement[];
+  notifications: StudentNotification[];
 
   // Settings
   minAttendanceThreshold: number;
@@ -837,6 +840,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     records,
     correctionRequests: data?.correction_requests ?? [],
     leaveApplications: data?.leave_applications ?? [],
+    notifications: data?.notifications ?? [],
     academicEvents: data?.academic_events ?? [],
     extraClasses: data?.extra_classes ?? [],
     announcements: data?.announcements ?? [],

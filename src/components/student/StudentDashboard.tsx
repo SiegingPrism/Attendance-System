@@ -4,7 +4,7 @@ import {
   AlertTriangle, Calendar, Clock, MapPin,
   TrendingUp, FileSpreadsheet, HelpCircle, CheckCircle2,
   BookOpen, User as UserIcon, FileText, Award, X, Scan,
-  QrCode,
+  QrCode, Bell,
 } from 'lucide-react';
 import { CircularProgress, ProgressBar } from '../common/ProgressBar';
 import { Badge } from '../common/Badge';
@@ -17,6 +17,7 @@ import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { FaceEnrollmentModal } from './FaceEnrollmentModal';
 import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
+import { estimateUpcomingLectures } from '../../utils/attendanceCalc';
 
 export const StudentDashboard: React.FC = () => {
   const {
@@ -31,6 +32,7 @@ export const StudentDashboard: React.FC = () => {
     minAttendanceThreshold,
     academicEvents,
     extraClasses,
+    notifications,
     getStudentEnrolledClassIds,
   } = useAttendance();
 
@@ -55,6 +57,24 @@ export const StudentDashboard: React.FC = () => {
 
   const { subjectStats, overall } = getStudentStats(currentStudent.id);
   const myClassIds = new Set(getStudentEnrolledClassIds(currentStudent.id));
+  const myEnrolledClasses = classes.filter((c) => myClassIds.has(c.id));
+  const upcomingForecast = estimateUpcomingLectures(myEnrolledClasses, academicEvents, extraClasses, 4);
+  const subjectPredictorOptions = subjectStats.map((st) => {
+    const subClasses = myEnrolledClasses.filter((c) => c.subject_id === st.subject_id);
+    const subForecast = estimateUpcomingLectures(subClasses, academicEvents, extraClasses, 4);
+    return {
+      id: st.subject_id,
+      code: st.subject_code,
+      name: st.subject_name,
+      present: st.present,
+      conducted: st.conducted,
+      upcoming: subForecast.total,
+    };
+  });
+  const earlyWarnings = notifications.filter((n) => n.channel === 'EARLY_WARNING');
+  const thresholdPct = Math.round(minAttendanceThreshold * 100);
+  const showEarlyWarning =
+    earlyWarnings.length > 0 || (overall.total_conducted >= 5 && overall.percentage < thresholdPct + 5);
 
   const studentRecords = records
     .filter((r) => r.student_id === currentStudent.id)
@@ -312,6 +332,27 @@ export const StudentDashboard: React.FC = () => {
         ))}
       </div>
 
+      {showEarlyWarning && (
+        <div
+          className={`alert ${overall.is_low_attendance ? 'alert-danger' : 'alert-warning'}`}
+          style={{ marginBottom: '1.25rem', alignItems: 'flex-start' }}
+        >
+          <Bell size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.875rem' }}>
+              {earlyWarnings[0]?.subject ??
+                (overall.is_low_attendance
+                  ? `Attendance Alert: ${overall.percentage}% (below ${thresholdPct}%)`
+                  : `Early Warning: Attendance at ${overall.percentage}% (nearing ${thresholdPct}%)`)}
+            </div>
+            <div style={{ fontSize: '0.78rem', marginTop: 2, opacity: 0.9 }}>
+              {earlyWarnings[0]?.body ??
+                `Use the What-If Attendance Predictor below to plan how many upcoming lectures you need to attend to stay above ${thresholdPct}%.`}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ══════════════════════════════════════════════════
           SECTION 2 — SEMESTER OVERVIEW & TODAY'S SCHEDULE
       ══════════════════════════════════════════════════ */}
@@ -445,6 +486,10 @@ export const StudentDashboard: React.FC = () => {
               present={overall.total_present}
               conducted={overall.total_conducted}
               defaultThreshold={minAttendanceThreshold}
+              upcomingLectures={upcomingForecast.total}
+              holidaysExcluded={upcomingForecast.holidaysExcluded}
+              extraIncluded={upcomingForecast.extraIncluded}
+              subjects={subjectPredictorOptions}
             />
           </div>
         </div>
