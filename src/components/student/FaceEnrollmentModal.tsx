@@ -42,8 +42,13 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   const [result, setResult] = useState<EnrollmentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [consentTargetId, setConsentTargetId] = useState<string | null>(null);
-  const consentGiven = !!target && consentTargetId === target.id;
+  const targetId = target?.id ?? null;
+  const [prevTargetId, setPrevTargetId] = useState<string | null>(targetId);
+  const [consentGiven, setConsentGiven] = useState(false);
+  if (targetId !== prevTargetId) {
+    setPrevTargetId(targetId);
+    setConsentGiven(false);
+  }
   const [deleting, setDeleting] = useState(false);
   const cameraReqRef = useRef(0);
 
@@ -160,7 +165,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
   const handleCancel = () => {
     abortRef.current?.abort();
     stopCamera();
-    setConsentTargetId(null);
+    setConsentGiven(false);
     onClose();
   };
 
@@ -172,7 +177,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
     try {
       await removeStudentFace(target.id);
       stopCamera();
-      setConsentTargetId(null);
+      setConsentGiven(false);
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -372,7 +377,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({ isOpen
               <input
                 type="checkbox"
                 checked={consentGiven}
-                onChange={(e) => setConsentTargetId(e.target.checked ? target.id : null)}
+                onChange={(e) => setConsentGiven(e.target.checked)}
                 disabled={phase === 'capturing' || saving}
                 style={{ marginTop: 2 }}
               />
