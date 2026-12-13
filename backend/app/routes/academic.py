@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..config import settings
-from ..db import new_id, now_iso, row, transaction
+from ..db import new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
-from ..services import add_announcement, apply_leave_to_records, get_session, is_enrolled, subject_name_for_class, upsert_record
+from ..services import add_announcement, all_rows, apply_leave_to_records, get_session, is_enrolled, log_audit, subject_name_for_class, upsert_record
 
 router = APIRouter(prefix="/api", tags=["academic"])
 
@@ -90,7 +90,20 @@ def review_correction(request_id: str, body: ReviewIn, actor: Actor = Depends(cu
                     (req["class_id"], req["date"], req["student_id"]),
                 ).fetchone())
             if sess:
+                prev = row(conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], req["student_id"])).fetchone())
                 upsert_record(conn, sess, req["student_id"], "PRESENT", "MANUAL", actor.user["id"])
+                log_audit(
+                    conn, actor, "CORRECTION_APPROVED",
+                    student_id=req["student_id"], session_id=sess["id"], class_id=req["class_id"],
+                    old_status=prev["status"] if prev else None, new_status="PRESENT",
+                    reason=(body.comment or "").strip() or req["reason"],
+                )
+        else:
+            log_audit(
+                conn, actor, "CORRECTION_REJECTED",
+                student_id=req["student_id"], session_id=req["session_id"], class_id=req["class_id"],
+                reason=(body.comment or "").strip() or None,
+            )
     return {"ok": True}
 
 
@@ -308,3 +321,21 @@ def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
             queued += status == "QUEUED"
             failed += status == "FAILED"
     return {"sent": sent, "queued": queued, "failed": failed, "email_configured": bool(settings.smtp_host)}
+
+
+@router.get("/audit-logs")
+def list_audit_logs(actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "FACULTY")
+    with transaction(write=False) as conn:
+        if actor.is_admin:
+            logs = all_rows(conn, "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200")
+        else:
+            fid = actor.faculty["id"]
+            logs = all_rows(
+                conn,
+                """SELECT a.* FROM audit_logs a
+                   WHERE a.class_id IN (SELECT id FROM classes WHERE faculty_id = ?) OR a.actor_id = ?
+                   ORDER BY a.created_at DESC LIMIT 200""",
+                (fid, actor.user["id"]),
+            )
+    return {"audit_logs": logs}

@@ -14,7 +14,7 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    close_session, finalize_absences, get_session, is_enrolled, session_out, subject_name_for_class, upsert_record,
+    close_session, finalize_absences, get_session, is_enrolled, log_audit, session_out, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
@@ -153,6 +153,7 @@ def end_session(session_id: str, actor: Actor = Depends(current_actor)):
         present = conn.execute(
             "SELECT COUNT(*) FROM records WHERE session_id = ? AND status IN ('PRESENT','LATE')", (session_id,)
         ).fetchone()[0]
+        log_audit(conn, actor, "SESSION_CLOSED", session_id=session_id, class_id=sess["class_id"], reason=f"present={present}, absent={absent}")
     return {"ok": True, "present": present, "marked_absent": absent}
 
 
@@ -336,7 +337,13 @@ def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
         sess = _owned_session(conn, actor, body.session_id)
         if not is_enrolled(conn, body.student_id, sess["class_id"]):
             raise HTTPException(403, "Student is not enrolled in this class.")
+        prev = row(conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], body.student_id)).fetchone())
         rec = upsert_record(conn, sess, body.student_id, body.status, "MANUAL", actor.user["id"])
+        log_audit(
+            conn, actor, "MANUAL_MARK",
+            student_id=body.student_id, session_id=sess["id"], class_id=sess["class_id"],
+            old_status=prev["status"] if prev else None, new_status=body.status,
+        )
     rec.pop("marked_by", None)
     return rec
 
@@ -366,4 +373,5 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             count += 1
         # Anyone enrolled but missing from the roster is absent (or excused on leave).
         finalize_absences(conn, sess)
+        log_audit(conn, actor, "ROLL_CALL", session_id=sess["id"], class_id=cls["id"], reason=f"recorded={count}")
     return {"recorded_count": count, "session_id": sess["id"]}

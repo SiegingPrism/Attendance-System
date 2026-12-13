@@ -266,6 +266,54 @@ def add_faculty(body: FacultyIn, actor: Actor = Depends(current_actor)):
     return {"faculty": fac, "temp_password": temp_password}
 
 
+class BulkFacultyItem(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    department_id: str = "dept-ce"
+    designation: str | None = Field(default=None, max_length=80)
+    employee_id: str | None = Field(default=None, max_length=30)
+
+
+class BulkFacultyIn(BaseModel):
+    faculty: list[BulkFacultyItem] = Field(min_length=1, max_length=500)
+
+
+@router.post("/faculty/bulk")
+def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    added = skipped = 0
+    credentials: list[dict] = []
+    with transaction() as conn:
+        for item in body.faculty:
+            email = str(item.email).strip()
+            emp = (item.employee_id or "").strip()
+            if conn.execute("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone():
+                skipped += 1
+                continue
+            if emp and conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? COLLATE NOCASE", (emp,)).fetchone():
+                skipped += 1
+                continue
+            if not emp:
+                n = conn.execute("SELECT COUNT(*) FROM faculty").fetchone()[0] + 101
+                while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ?", (f"EMP-{n}",)).fetchone():
+                    n += 1
+                emp = f"EMP-{n}"
+            temp_password = generate_temp_password()
+            fid = new_id("fac")
+            uid = f"usr-{fid}"
+            conn.execute(
+                "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,1,?)",
+                (uid, item.name.strip(), email, "FACULTY", hash_password(temp_password), now_iso()),
+            )
+            conn.execute(
+                "INSERT INTO faculty VALUES (?,?,?,?,?,?,?,NULL)",
+                (fid, uid, item.name.strip(), email, item.department_id, emp, (item.designation or "").strip() or "Assistant Professor"),
+            )
+            credentials.append({"name": item.name.strip(), "login_id": emp, "email": email, "temp_password": temp_password})
+            added += 1
+    return {"added": added, "skipped": skipped, "credentials": credentials}
+
+
 @router.patch("/faculty/{faculty_id}")
 def update_faculty(faculty_id: str, body: FacultyPatch, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")

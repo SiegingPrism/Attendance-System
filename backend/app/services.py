@@ -253,5 +253,39 @@ def add_announcement(conn: sqlite3.Connection, title: str, content: str, categor
     return ann
 
 
+def log_audit(
+    conn: sqlite3.Connection,
+    actor: Any,
+    action: str,
+    *,
+    student_id: str | None = None,
+    session_id: str | None = None,
+    class_id: str | None = None,
+    old_status: str | None = None,
+    new_status: str | None = None,
+    reason: str | None = None,
+) -> None:
+    user = getattr(actor, "user", None) or {}
+    conn.execute(
+        """INSERT INTO audit_logs
+           (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            new_id("aud"),
+            user.get("id", "system"),
+            user.get("name", "System"),
+            user.get("role", "SYSTEM"),
+            action,
+            student_id,
+            session_id,
+            class_id,
+            old_status,
+            new_status,
+            reason,
+            now_iso(),
+        ),
+    )
+
+
 def all_rows(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
     return rows(conn.execute(sql, params).fetchall())

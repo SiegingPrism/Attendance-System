@@ -6,10 +6,12 @@ import {
   AlertTriangle, Download, Megaphone, Upload, Trash2, Search,
   Plus, Send, CheckCircle2, Edit2, BookOpen, Filter, X,
   ShieldAlert,
-  KeyRound,
+  KeyRound, History, RefreshCw,
 } from 'lucide-react';
+import { api } from '../../api/client';
 import { exportToCSV } from '../../utils/exportUtils';
 import { ImportStudentsModal } from './ImportStudentsModal';
+import { ImportFacultyModal } from './ImportFacultyModal';
 import { DefaulterNoticeModal } from './DefaulterNoticeModal';
 import { DetentionListModal } from './DetentionListModal';
 import { DispatchWarningModal } from './DispatchWarningModal';
@@ -28,8 +30,34 @@ export const AdminDashboard: React.FC = () => {
     removeStudent, removeFaculty, removeClass, departments,
   } = useAttendance();
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<Array<{
+    id: string;
+    actor_name: string;
+    actor_role: string;
+    action: string;
+    student_id: string | null;
+    session_id: string | null;
+    old_status: string | null;
+    new_status: string | null;
+    reason: string | null;
+    created_at: string;
+  }>>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  const loadAuditLogs = async () => {
+    setAuditLoading(true);
+    try {
+      const res = await api<{ audit_logs: typeof auditLogs }>('GET', '/api/audit-logs');
+      setAuditLogs(res.audit_logs);
+    } catch {
+      // handled by api client
+    } finally {
+      setAuditLoading(false);
+    }
+  };
   const [isAddStudentOpen, setIsAddStudentOpen] = useState(false);
   const [isDefaulterNoticeOpen, setIsDefaulterNoticeOpen] = useState(false);
   const [isDetentionModalOpen, setIsDetentionModalOpen] = useState(false);
@@ -268,9 +296,17 @@ export const AdminDashboard: React.FC = () => {
             { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap  },
             { id: 'FACULTY',  label: 'Faculty',            Icon: Users          },
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar       },
+            { id: 'AUDIT',    label: 'Audit Logs',         Icon: History        },
             { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings       },
           ] as const).map(({ id, label, Icon }) => (
-            <button key={id} className={`tab-btn${activeTab === id ? ' active' : ''}`} onClick={() => setActiveTab(id)}>
+            <button
+              key={id}
+              className={`tab-btn${activeTab === id ? ' active' : ''}`}
+              onClick={() => {
+                setActiveTab(id);
+                if (id === 'AUDIT') void loadAuditLogs();
+              }}
+            >
               <Icon size={14} /> {label}
             </button>
           ))}
@@ -610,6 +646,12 @@ export const AdminDashboard: React.FC = () => {
                 >
                   <Plus size={13} /> Add Faculty
                 </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setIsImportFacultyOpen(true)}
+                >
+                  <Upload size={13} /> Import CSV / Excel
+                </button>
               </div>
             </div>
 
@@ -938,6 +980,63 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* ── AUDIT LOGS ── */}
+        {activeTab === 'AUDIT' && (
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--gray-900)' }}>Attendance Audit Logs</div>
+                <div style={{ fontSize: '0.8125rem', color: 'var(--gray-400)', marginTop: 2 }}>
+                  Tracks manual marks, roll calls, correction approvals/rejections, and session closures
+                </div>
+              </div>
+              <button className="btn btn-secondary btn-sm" onClick={() => void loadAuditLogs()} disabled={auditLoading}>
+                <RefreshCw size={13} /> {auditLoading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
+
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Change</th>
+                    <th>Reason / Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--gray-400)' }}>
+                        {auditLoading ? 'Loading audit logs…' : 'No audit log entries recorded yet.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    auditLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td style={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}>{log.created_at.replace('T', ' ')}</td>
+                        <td style={{ fontSize: '0.8125rem' }}>
+                          <strong>{log.actor_name}</strong>{' '}
+                          <span style={{ fontSize: '0.7rem', color: 'var(--gray-500)' }}>({log.actor_role})</span>
+                        </td>
+                        <td><span className="badge badge-info">{log.action}</span></td>
+                        <td style={{ fontSize: '0.78rem' }}>
+                          {log.old_status || log.new_status
+                            ? `${log.old_status ?? '—'} → ${log.new_status ?? '—'}`
+                            : '—'}
+                        </td>
+                        <td style={{ fontSize: '0.78rem', color: 'var(--gray-600)' }}>{log.reason || '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal: Manually Add Student */}
@@ -956,6 +1055,16 @@ export const AdminDashboard: React.FC = () => {
       <ImportStudentsModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
+      />
+
+      {/* Modal: Import Faculty from CSV / Excel */}
+      <ImportFacultyModal
+        isOpen={isImportFacultyOpen}
+        onClose={() => setIsImportFacultyOpen(false)}
+        onSuccess={(msg) => {
+          setAdminToastMsg(msg);
+          setTimeout(() => setAdminToastMsg(null), 5000);
+        }}
       />
 
       {/* Modal: Campus Defaulter Notice Board */}

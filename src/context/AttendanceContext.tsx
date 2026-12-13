@@ -204,6 +204,11 @@ interface AttendanceContextType {
   }) => Promise<{ faculty: Faculty; tempPassword: string }>;
   removeFaculty: (facultyId: string) => Promise<void>;
   updateFaculty: (facultyId: string, updates: Partial<Omit<Faculty, 'id' | 'user_id'>>) => Promise<void>;
+  bulkImportFaculty: (rows: Array<{ name: string; email: string; department_id: string; designation?: string; employee_id?: string }>) => Promise<{
+    added: number;
+    skipped: number;
+    credentials: Array<{ name: string; login_id: string; email: string; temp_password: string }>;
+  }>;
 
   // Subjects
   addSubject: (data: { name: string; code: string; credits: number; department_id: string; semester?: number }) => Promise<Subject>;
@@ -655,6 +660,16 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
+  const bulkImportFaculty = useCallback(
+    async (rows: Array<{ name: string; email: string; department_id: string; designation?: string; employee_id?: string }>) =>
+      mutate<{
+        added: number;
+        skipped: number;
+        credentials: Array<{ name: string; login_id: string; email: string; temp_password: string }>;
+      }>('POST', '/api/faculty/bulk', { faculty: rows }),
+    [mutate]
+  );
+
   // ── Subjects ──────────────────────────────────────────────────────────────
 
   const addSubject = useCallback(
@@ -876,6 +891,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     addFaculty,
     removeFaculty,
     updateFaculty,
+    bulkImportFaculty,
     addSubject,
     updateSubject,
     removeSubject,

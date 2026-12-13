@@ -1,0 +1,42 @@
+"""Tests for faculty bulk import and attendance audit logs."""
+from __future__ import annotations
+
+from conftest import login
+
+
+def test_bulk_import_faculty(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    res = admin.post(
+        "/api/faculty/bulk",
+        json={
+            "faculty": [
+                {"name": "Dr. Bulk One", "email": "bulk.one@college.edu", "department_id": "dept-ce"},
+                {"name": "Dr. Duplicate", "email": "bulk.one@college.edu", "department_id": "dept-ce"},
+            ]
+        },
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["added"] == 1
+    assert data["skipped"] == 1
+    assert len(data["credentials"]) == 1
+
+
+def test_audit_logs_recorded_on_manual_mark(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    faculty = login(server, "EMP-101", "password123", "FACULTY")
+
+    state = faculty.get("/api/state").json()
+    class_id = state["classes"][0]["id"]
+    student_id = next(e["student_id"] for e in state["enrollments"] if e["class_id"] == class_id)
+
+    sess = faculty.post("/api/sessions", json={"class_id": class_id, "mode": "QR"}).json()
+    mark = faculty.put("/api/records", json={"session_id": sess["id"], "student_id": student_id, "status": "LATE"})
+    assert mark.status_code == 200, mark.text
+
+    faculty.post(f"/api/sessions/{sess['id']}/close")
+
+    logs = admin.get("/api/audit-logs").json()["audit_logs"]
+    actions = [l["action"] for l in logs]
+    assert "MANUAL_MARK" in actions
+    assert "SESSION_CLOSED" in actions
