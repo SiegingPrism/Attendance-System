@@ -16,7 +16,7 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    active_term_id, close_session, finalize_absences, flush_queued_alerts, get_session, is_enrolled, log_audit, session_out, subject_name_for_class, upsert_record,
+    close_session, finalize_absences, flush_queued_alerts, get_session, is_enrolled, log_audit, resolve_term_id_for_date, session_out, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
@@ -131,14 +131,15 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
             "SELECT * FROM sessions WHERE status = 'ACTIVE' AND faculty_id = ?", (acting_faculty_id,)
         ).fetchall():
             close_session(conn, dict(old), pending_alerts=pending_alerts)
+        start_ts = now_iso()
         sess = {
-            "id": new_id("sess"), "class_id": cls["id"], "faculty_id": acting_faculty_id, "start_time": now_iso(),
+            "id": new_id("sess"), "class_id": cls["id"], "faculty_id": acting_faculty_id, "start_time": start_ts,
             "end_time": None, "status": "ACTIVE", "topic": (body.topic or "").strip() or None, "mode": body.mode,
             "require_location": int(body.require_location),
             "latitude": body.latitude if body.require_location else None,
             "longitude": body.longitude if body.require_location else None,
             "radius_m": (body.radius_m or settings.default_geofence_m) if body.require_location else None,
-            "term_id": active_term_id(conn),
+            "term_id": resolve_term_id_for_date(conn, start_ts[:10]),
         }
         conn.execute(
             """INSERT INTO sessions
@@ -381,7 +382,7 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
             "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,
-            "term_id": active_term_id(conn),
+            "term_id": resolve_term_id_for_date(conn, body.date),
         }
         sess["end_time"] = sess["start_time"]
         conn.execute(

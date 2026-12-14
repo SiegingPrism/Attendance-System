@@ -48,6 +48,7 @@ export const StudentDashboard: React.FC = () => {
   const [isFaceEnrollOpen, setIsFaceEnrollOpen] = useState(false);
   const [leaveToastMsg, setLeaveToastMsg] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'ALL' | 'PRESENT' | 'ABSENT'>('ALL');
+  const [selectedTermId, setSelectedTermId] = useState<string>('ACTIVE');
   const [viewMode, setViewMode] = useState<'TABLE' | 'CALENDAR'>('TABLE');
 
   if (!currentStudent) {
@@ -58,7 +59,12 @@ export const StudentDashboard: React.FC = () => {
     );
   }
 
-  const { subjectStats, overall } = getStudentStats(currentStudent.id);
+  const viewingTerm =
+    selectedTermId === 'ACTIVE'
+      ? activeTerm
+      : academicTerms.find((t) => t.id === selectedTermId) ?? activeTerm;
+  const { subjectStats, overall } = getStudentStats(currentStudent.id, viewingTerm);
+  const { overall: activeOverall } = getStudentStats(currentStudent.id);
   const myClassIds = new Set(getStudentEnrolledClassIds(currentStudent.id));
   const myEnrolledClasses = classes.filter((c) => myClassIds.has(c.id));
   const upcomingForecast = estimateUpcomingLectures(myEnrolledClasses, academicEvents, extraClasses, 4);
@@ -76,10 +82,15 @@ export const StudentDashboard: React.FC = () => {
   });
   const earlyWarnings = notifications.filter((n) => n.channel === 'EARLY_WARNING');
   const thresholdPct = Math.round(minAttendanceThreshold * 100);
-  const showEarlyWarning = overall.total_conducted >= 5 && overall.percentage < thresholdPct + 5;
+  const showEarlyWarning = activeOverall.total_conducted >= 5 && activeOverall.percentage < thresholdPct + 5;
 
-  const studentRecords = records
-    .filter((r) => r.student_id === currentStudent.id)
+  const termRecords = filterRecordsByTerm(
+    records.filter((r) => r.student_id === currentStudent.id),
+    viewingTerm,
+    sessions,
+    academicTerms.length > 0,
+  );
+  const studentRecords = termRecords
     .filter((r) => {
       if (historyFilter === 'ALL') return true;
       if (historyFilter === 'PRESENT') return r.status === 'PRESENT' || r.status === 'LATE';
@@ -94,10 +105,28 @@ export const StudentDashboard: React.FC = () => {
           <h1>Hi, {currentStudent.name.split(' ')[0]} 👋</h1>
           <p>
             Roll {currentStudent.roll_number} · Semester {currentStudent.semester} · Division {currentStudent.division} · {currentStudent.enrollment_number}
-            {activeTerm ? ` · ${activeTerm.name}` : ''}
+            {viewingTerm ? ` · ${viewingTerm.name}` : ''}
           </p>
         </div>
         <div className="page-header-actions" style={{ flexWrap: 'wrap' }}>
+          {academicTerms.length > 0 && (
+            <select
+              className="form-select form-select-sm"
+              style={{ width: 'auto' }}
+              value={selectedTermId}
+              onChange={(e) => setSelectedTermId(e.target.value)}
+              aria-label="Select academic term"
+            >
+              <option value="ACTIVE">
+                {activeTerm ? `Active: ${activeTerm.name}` : 'Active Term (None)'}
+              </option>
+              {academicTerms.filter((t) => t.id !== activeTerm?.id).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.start_date} – {t.end_date}) [Closed]
+                </option>
+              ))}
+            </select>
+          )}
           <button
             className="btn btn-primary"
             style={{
@@ -834,12 +863,7 @@ export const StudentDashboard: React.FC = () => {
 
         {viewMode === 'CALENDAR' ? (
           <AttendanceCalendarView
-            records={filterRecordsByTerm(
-              records.filter((r) => r.student_id === currentStudent.id),
-              activeTerm,
-              sessions,
-              academicTerms.length > 0,
-            )}
+            records={termRecords}
             classes={classes}
             subjects={subjects}
           />

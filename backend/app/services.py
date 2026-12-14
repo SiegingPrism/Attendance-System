@@ -250,6 +250,18 @@ def active_term_id(conn: sqlite3.Connection) -> str | None:
     return term["id"] if term else None
 
 
+def resolve_term_id_for_date(conn: sqlite3.Connection, lecture_date: str) -> str | None:
+    """Return the term containing lecture_date (YYYY-MM-DD), preferring an ACTIVE term on overlap."""
+    r = conn.execute(
+        """SELECT id FROM academic_terms
+           WHERE start_date <= ? AND end_date >= ?
+           ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, start_date DESC, created_at DESC
+           LIMIT 1""",
+        (lecture_date, lecture_date),
+    ).fetchone()
+    return r[0] if r else None
+
+
 def term_record_filter(
     conn: sqlite3.Connection,
     record_alias: str = "r",

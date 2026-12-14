@@ -256,7 +256,7 @@ interface AttendanceContextType {
   markExtraClassConducted: (id: string) => Promise<void>;
 
   // Derived helpers
-  getStudentStats: (studentId: string) => { subjectStats: SubjectAttendanceStat[]; overall: OverallAttendanceSummary };
+  getStudentStats: (studentId: string, termOverride?: AcademicTerm | null) => { subjectStats: SubjectAttendanceStat[]; overall: OverallAttendanceSummary };
   getClassEnrolledStudents: (classId: string) => Student[];
   getSessionAttendanceMap: (sessionId: string) => Record<string, AttendanceRecord>;
   resetToDefaultData: () => Promise<void>;
@@ -938,11 +938,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const sessionsList = useMemo(() => data?.sessions ?? [], [data]);
 
   const getStudentStats = useCallback(
-    (studentId: string) => {
+    (studentId: string, termOverride?: AcademicTerm | null) => {
+      const targetTerm = termOverride === undefined ? activeTerm : termOverride;
       const enrolledClassIds = enrollments.filter((e) => e.student_id === studentId).map((e) => e.class_id);
       const studentRecords = filterRecordsByTerm(
         records.filter((r) => r.student_id === studentId),
-        activeTerm,
+        targetTerm,
         sessionsList,
         academicTerms.length > 0,
       );

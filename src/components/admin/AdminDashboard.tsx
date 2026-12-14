@@ -33,7 +33,7 @@ export const AdminDashboard: React.FC = () => {
     academicTerms, activeTerm, createTerm, updateTerm, closeTerm, activateTerm,
   } = useAttendance();
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
   const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false);
@@ -386,6 +386,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap  },
             { id: 'FACULTY',  label: 'Faculty',            Icon: Users          },
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar       },
+            { id: 'TERMS',    label: 'Academic Terms',     Icon: Calendar       },
             { id: 'AUDIT',    label: 'Audit Logs',         Icon: History        },
             { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings       },
           ] as const).map(({ id, label, Icon }) => (
@@ -1205,7 +1206,6 @@ export const AdminDashboard: React.FC = () => {
 
         {/* ── SETTINGS ── */}
         {activeTab === 'SETTINGS' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           <div className="grid-2">
             {/* Rules */}
             <div style={{ padding: '1.25rem', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-lg)', background: 'var(--gray-50)' }}>
@@ -1286,8 +1286,10 @@ export const AdminDashboard: React.FC = () => {
               </form>
             </div>
           </div>
+        )}
 
-          {/* Academic Term Management */}
+        {/* ── ACADEMIC TERMS ── */}
+        {activeTab === 'TERMS' && (
           <div style={{ padding: '1.25rem', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-lg)', background: 'var(--gray-50)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
               <div>
@@ -1476,7 +1478,6 @@ export const AdminDashboard: React.FC = () => {
                 </table>
               </div>
             )}
-          </div>
           </div>
         )}
 
