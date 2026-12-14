@@ -218,7 +218,7 @@ export const FacultyDashboard: React.FC = () => {
               color: '#ffffff',
             }}
             onClick={() => {
-              setFaceScannerClass(myClasses[0] || classes[0] || null);
+              setFaceScannerClass(myClasses.find((c) => c.id === activeSession?.class_id) ?? (myClasses.length === 1 ? myClasses[0] : null));
               setIsFaceScannerOpen(true);
             }}
           >
@@ -952,11 +952,11 @@ export const FacultyDashboard: React.FC = () => {
       <SessionRecordsModal sessionId={editingSessionId} onClose={() => setEditingSessionId(null)} />
 
       {/* Modal: Face recognition attendance scanner */}
-      <FaceAttendanceScannerModal
+      {isFaceScannerOpen && <FaceAttendanceScannerModal
         isOpen={isFaceScannerOpen}
         onClose={() => setIsFaceScannerOpen(false)}
         targetClass={faceScannerClass}
-      />
+      />}
     </div>
   );
 };

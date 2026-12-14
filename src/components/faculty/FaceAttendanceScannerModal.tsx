@@ -80,7 +80,7 @@ const RETRY_LIVENESS_MS = 1500;
 
 export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProps> = ({ isOpen, onClose, targetClass }) => {
   const {
-    classes, subjects, currentFaculty, currentRole, activeSession, records,
+    classes, subjects, currentFaculty, currentRole, activeSession, records, substitutions,
     startAttendanceSession, closeAttendanceSession, markAttendanceViaFace, manualUpdateAttendance,
     identifyFaces, getClassEnrolledStudents,
   } = useAttendance();
@@ -88,6 +88,8 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const autoStartAttempted = useRef(false);
+  const sessionStartInFlight = useRef(false);
 
   const [classId, setClassId] = useState<string>(targetClass?.id ?? '');
   const [modelState, setModelState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -111,10 +113,15 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
 
   const cls = classes.find((c) => c.id === classId) ?? null;
   const subject = cls ? subjects.find((s) => s.id === cls.subject_id) : null;
-  const myClasses = useMemo(
-    () => (currentRole === 'ADMIN' ? classes : classes.filter((c) => c.faculty_id === currentFaculty?.id)),
-    [classes, currentFaculty, currentRole]
-  );
+  const myClasses = useMemo(() => {
+    if (currentRole === 'ADMIN') return classes;
+    const now = new Date();
+    const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    const assigned = new Set(substitutions.filter(
+      (sub) => sub.substitute_faculty_id === currentFaculty?.id && sub.date === today,
+    ).map((sub) => sub.class_id));
+    return classes.filter((c) => c.faculty_id === currentFaculty?.id || assigned.has(c.id));
+  }, [classes, currentFaculty, currentRole, substitutions]);
   const roster = useMemo(() => (cls ? getClassEnrolledStudents(cls.id) : []), [cls, getClassEnrolledStudents]);
   const session = activeSession && activeSession.class_id === classId ? activeSession : null;
   const otherSession = activeSession && activeSession.class_id !== classId ? activeSession : null;
@@ -166,8 +173,8 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   });
 
   useEffect(() => {
-    if (isOpen) setClassId((prev) => targetClass?.id || prev || myClasses[0]?.id || '');
-  }, [isOpen, targetClass, myClasses]);
+    if (isOpen && targetClass) setClassId(targetClass.id);
+  }, [isOpen, targetClass]);
 
   // ── Models ───────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -449,9 +456,11 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   }, [isOpen, modelState, cameraOn, tryMark, identifyFaces]);
 
   // ── Actions ──────────────────────────────────────────────────────────────
-  const handleStartSession = async () => {
-    if (!cls) return;
+  const handleStartSession = useCallback(async () => {
+    if (!cls || sessionStartInFlight.current) return;
     if (otherSession && !window.confirm('Another class has a live session. Starting this one will end it. Continue?')) return;
+    sessionStartInFlight.current = true;
+    setScanning(true);
     setBusy('Starting session…');
     try {
       await startAttendanceSession(cls.id, 'Face recognition attendance', { mode: 'FACE' });
@@ -459,9 +468,26 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     } catch (err) {
       setNotice(errorMessage(err));
     } finally {
+      sessionStartInFlight.current = false;
       setBusy(null);
     }
-  };
+  }, [cls, otherSession, startAttendanceSession]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoStartAttempted.current = false;
+      return;
+    }
+    if (autoStartAttempted.current) return;
+    if (activeSession) {
+      autoStartAttempted.current = true;
+      setScanning(true);
+      return;
+    }
+    if (!cls || !cameraOn || modelState !== 'ready') return;
+    autoStartAttempted.current = true;
+    void handleStartSession();
+  }, [isOpen, activeSession, cls, cameraOn, modelState, handleStartSession]);
 
   const handleEndSession = async () => {
     if (!session) return;
@@ -531,9 +557,10 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
               style={{ width: 'auto', maxWidth: 280 }}
               value={classId}
               onChange={(e) => setClassId(e.target.value)}
-              disabled={!!session}
+              disabled={!!session || !!busy}
               title={session ? 'End the session to switch class' : 'Class'}
             >
+              <option value="" disabled>Select a class</option>
               {myClasses.map((c) => {
                 const sub = subjects.find((s) => s.id === c.subject_id);
                 return (
@@ -548,7 +575,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
                 <Power size={13} /> End session
               </button>
             ) : (
-              <button className="btn btn-primary btn-sm" onClick={handleStartSession} disabled={!cls || !!busy}>
+              <button className="btn btn-primary btn-sm" onClick={handleStartSession} disabled={!cls || !!busy || !cameraOn || modelState !== 'ready'}>
                 <Play size={13} /> Start session
               </button>
             )}
@@ -562,7 +589,13 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
           <div className="alert alert-warning" style={{ fontSize: '0.8125rem', marginBottom: '0.75rem' }}>
             <AlertTriangle size={14} style={{ flexShrink: 0 }} />
             <span>
-              Recognition is running as a preview. Start a session for {subject?.name ?? 'this class'} to mark attendance.
+              {!cls
+                ? 'Select a class to begin marking attendance automatically.'
+                : busy
+                ? busy
+                : !cameraOn || modelState !== 'ready'
+                  ? 'Waiting for the camera and face recognition to be ready.'
+                  : `Start a session for ${subject?.name ?? 'this class'} to begin marking attendance automatically.`}
               {otherSession && ' (A session for another class is currently live.)'}
             </span>
           </div>
