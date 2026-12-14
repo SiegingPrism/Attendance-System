@@ -451,6 +451,12 @@ export const FacultyDashboard: React.FC = () => {
                             </span>
                             {isActive && <span className="badge badge-success">● Live</span>}
                           </div>
+                          {sub?.syllabus && (
+                            <details style={{ marginTop: 6 }}>
+                              <summary>Syllabus</summary>
+                              <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{sub.syllabus}</div>
+                            </details>
+                          )}
                           <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', marginTop: 4, display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
                             <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                               <Layers size={11} /> Sem {cls.semester} · Div {cls.division}

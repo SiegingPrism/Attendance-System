@@ -373,8 +373,42 @@ def add_subject(body: SubjectIn, actor: Actor = Depends(current_actor)):
     sub = {"id": new_id("sub"), "name": body.name.strip(), "code": body.code.strip().upper(),
            "credits": body.credits, "department_id": body.department_id, "semester": body.semester}
     with transaction() as conn:
-        conn.execute("INSERT INTO subjects VALUES (:id, :name, :code, :credits, :department_id, :semester)", sub)
+        conn.execute("INSERT INTO subjects (id, name, code, credits, department_id, semester) VALUES (:id, :name, :code, :credits, :department_id, :semester)", sub)
     return sub
+
+
+class SyllabusRow(BaseModel):
+    subject_code: str = Field(min_length=1, max_length=80)
+    syllabus: str = Field(min_length=1, max_length=20000)
+
+
+class SyllabusImport(BaseModel):
+    rows: list[SyllabusRow] = Field(min_length=1, max_length=500)
+
+
+@router.post("/subjects/syllabus")
+def import_syllabi(body: SyllabusImport, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    updates = []
+    seen = set()
+    with transaction() as conn:
+        for index, entry in enumerate(body.rows, start=2):
+            code = entry.subject_code.strip()
+            syllabus = entry.syllabus.strip()
+            if not code or not syllabus:
+                raise HTTPException(400, f"Row {index}: subject code and syllabus are required.")
+            matches = conn.execute(
+                "SELECT id FROM subjects WHERE UPPER(TRIM(code)) = UPPER(?)", (code,),
+            ).fetchall()
+            if len(matches) != 1:
+                raise HTTPException(400, f"Row {index}: subject code {code} must match exactly one subject.")
+            subject_id = matches[0]["id"]
+            if subject_id in seen:
+                raise HTTPException(400, f"Row {index}: duplicate syllabus for {code}.")
+            seen.add(subject_id)
+            updates.append((syllabus, subject_id))
+        conn.executemany("UPDATE subjects SET syllabus = ? WHERE id = ?", updates)
+    return {"updated": len(updates)}
 
 
 @router.patch("/subjects/{subject_id}")

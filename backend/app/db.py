@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS subjects (
     code TEXT NOT NULL,
     credits INTEGER NOT NULL DEFAULT 3,
     department_id TEXT,
-    semester INTEGER
+    semester INTEGER,
+    syllabus TEXT
 );
 
 CREATE TABLE IF NOT EXISTS faculty (
@@ -448,6 +449,7 @@ def transaction(write: bool = True) -> Iterator[Any]:
 _ADDED_COLUMNS = {
     "records": {"face_distance": "REAL", "liveness": "TEXT"},
     "notifications": {"claimed_at": "TEXT"},
+    "subjects": {"syllabus": "TEXT"},
 }
 
 
