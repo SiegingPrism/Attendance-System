@@ -33,8 +33,11 @@ CREATE TABLE IF NOT EXISTS subjects (
     code TEXT NOT NULL,
     credits INTEGER NOT NULL DEFAULT 3,
     department_id TEXT,
-    semester INTEGER
+    semester INTEGER,
+    syllabus TEXT
 );
+
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS syllabus TEXT;
 
 CREATE TABLE IF NOT EXISTS faculty (
     id TEXT PRIMARY KEY,

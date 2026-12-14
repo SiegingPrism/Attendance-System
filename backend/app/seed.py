@@ -68,7 +68,7 @@ def seed_database(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO departments VALUES (?,?,?)", (d["id"], d["name"], d["code"]))
     for s in data["subjects"]:
         conn.execute(
-            "INSERT INTO subjects VALUES (?,?,?,?,?,?)",
+            "INSERT INTO subjects (id, name, code, credits, department_id, semester) VALUES (?,?,?,?,?,?)",
             (s["id"], s["name"], s["code"], s["credits"], s["department_id"], s.get("semester")),
         )
     for f in data["faculty"]:

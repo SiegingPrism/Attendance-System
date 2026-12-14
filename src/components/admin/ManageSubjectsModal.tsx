@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
+import { api, errorMessage } from '../../api/client';
 import { Subject } from '../../types';
 import { X, BookOpen, Plus, Edit2, Trash2, Check, AlertCircle, Sparkles } from 'lucide-react';
 
@@ -14,7 +15,7 @@ export const ManageSubjectsModal: React.FC<ManageSubjectsModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { subjects, departments, classes, addSubject, updateSubject, removeSubject } = useAttendance();
+  const { subjects, classes, addSubject, updateSubject, removeSubject, refresh } = useAttendance();
 
   const [selectedSemesterFilter, setSelectedSemesterFilter] = useState<string>('ALL');
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
@@ -27,6 +28,78 @@ export const ManageSubjectsModal: React.FC<ManageSubjectsModalProps> = ({
   const [departmentId, setDepartmentId] = useState('dept-ce');
   const [semester, setSemester] = useState(3);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [syllabusRows, setSyllabusRows] = useState<{ subject_code: string; syllabus: string }[]>([]);
+  const [syllabusMessage, setSyllabusMessage] = useState('');
+  const [syllabusBusy, setSyllabusBusy] = useState(false);
+
+  const downloadSyllabusTemplate = async () => {
+    setSyllabusMessage('');
+    try {
+      const xlsx = await import('xlsx');
+      const workbook = xlsx.utils.book_new();
+      xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet([
+        ['subject_code', 'syllabus'],
+      ]), 'Syllabus import');
+      xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet([
+        ['subject_code', 'subject_name', 'semester'],
+        ...subjects.map((subject) => [subject.code, subject.name, subject.semester ?? '']),
+      ]), 'Subject codes');
+      xlsx.writeFile(workbook, 'attendpulse-syllabus-template.xlsx');
+    } catch (error) {
+      setSyllabusMessage(errorMessage(error));
+    }
+  };
+
+  const loadSyllabus = async (file: File) => {
+    setSyllabusRows([]);
+    setSyllabusMessage('');
+    setSyllabusBusy(true);
+    try {
+      const xlsx = await import('xlsx');
+      const workbook = xlsx.read(await file.arrayBuffer(), { type: 'array' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      if (!sheet) throw new Error('The file has no worksheets.');
+      const rows = xlsx.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
+      const seen = new Set<string>();
+      if (!rows.length || rows.length > 500) throw new Error('Include between 1 and 500 subject rows.');
+      const parsed = rows.map((row, index) => {
+        const fields = Object.fromEntries(Object.entries(row).map(([key, value]) => [key.trim().toLowerCase(), value]));
+        const subject_code = String(fields.subject_code ?? '').trim();
+        const syllabus = String(fields.syllabus ?? '').trim();
+        if (!subject_code || !syllabus) throw new Error(`Row ${index + 2} needs a subject_code and syllabus.`);
+        if (subject_code.length > 80 || syllabus.length > 20000) {
+          throw new Error(`Row ${index + 2} exceeds the length limit (80 characters for the code, 20,000 for the syllabus).`);
+        }
+        const code = subject_code.toUpperCase();
+        const matching = subjects.filter((subject) => subject.code.trim().toUpperCase() === code);
+        if (matching.length !== 1) throw new Error(`Row ${index + 2}: ${subject_code} must match exactly one subject.`);
+        if (seen.has(code)) throw new Error(`Row ${index + 2}: duplicate subject code ${subject_code}.`);
+        seen.add(code);
+        return { subject_code, syllabus };
+      });
+      setSyllabusRows(parsed);
+    } catch (error) {
+      setSyllabusMessage(errorMessage(error));
+    } finally {
+      setSyllabusBusy(false);
+    }
+  };
+
+  const saveSyllabus = async () => {
+    setSyllabusBusy(true);
+    setSyllabusMessage('');
+    try {
+      const result = await api<{ updated: number }>('POST', '/api/subjects/syllabus', { rows: syllabusRows });
+      setSyllabusRows([]);
+      setSyllabusMessage(`Updated ${result.updated} subject syllabi.`);
+      await refresh().catch(() => undefined);
+    } catch (error) {
+      setSyllabusMessage(errorMessage(error));
+    } finally {
+      setSyllabusBusy(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -154,6 +227,37 @@ export const ManageSubjectsModal: React.FC<ManageSubjectsModalProps> = ({
             <X size={16} />
           </button>
         </div>
+        <section className="card" style={{ padding: '1rem', marginBottom: '1rem' }}>
+          <h3>Upload syllabus</h3>
+          <p>Use the first sheet of an Excel file or a CSV with <code>subject_code</code> and <code>syllabus</code> columns. One row per subject replaces its syllabus for every linked class.</p>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={syllabusBusy} onClick={() => void downloadSyllabusTemplate()}>
+            Download Excel template
+          </button>
+          <label style={{ display: 'block', marginTop: '0.75rem' }}>
+            <span>Syllabus file</span>
+            <input type="file" accept=".xlsx,.xls,.csv" disabled={syllabusBusy} onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void loadSyllabus(file);
+            }} />
+          </label>
+          {syllabusRows.length > 0 && (
+            <div>
+              <details>
+                <summary>Preview {syllabusRows.length} subject updates</summary>
+                <ul style={{ maxHeight: '12rem', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+                  {syllabusRows.map((row, index) => <li key={index}><strong>{row.subject_code}</strong>{' · '}{subjects.find((subject) => subject.code.trim().toUpperCase() === row.subject_code.toUpperCase())?.name}<br />{row.syllabus}</li>)}
+                </ul>
+              </details>
+              <button type="button" className="btn btn-primary btn-sm" disabled={syllabusBusy} onClick={() => void saveSyllabus()}>
+                Update syllabi
+              </button>
+            </div>
+          )}
+          {syllabusBusy && <p role="status">Processing syllabus file…</p>}
+          {syllabusMessage && <p role="status">{syllabusMessage}</p>}
+        </section>
+
 
         {/* Toolbar */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.625rem 0.875rem', background: 'var(--gray-50)', borderRadius: 'var(--r-md)', border: '1px solid var(--gray-200)', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -312,7 +416,10 @@ export const ManageSubjectsModal: React.FC<ManageSubjectsModalProps> = ({
                       style={{ background: isSelected ? 'var(--blue-50)' : undefined }}
                     >
                       <td style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{subj.code}</td>
-                      <td style={{ fontWeight: 600 }}>{subj.name}</td>
+                      <td style={{ fontWeight: 600 }}>
+                        {subj.name}
+                        {subj.syllabus && <details><summary>Syllabus</summary><div style={{ whiteSpace: 'pre-wrap' }}>{subj.syllabus}</div></details>}
+                      </td>
                       <td>
                         <span className="badge badge-neutral">Sem {subj.semester || 3}</span>
                       </td>

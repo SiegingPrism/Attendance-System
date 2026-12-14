@@ -25,6 +25,7 @@ export interface Department {
 }
 
 export interface Subject {
+  syllabus?: string | null;
   id: string;
   name: string;
   code: string;
