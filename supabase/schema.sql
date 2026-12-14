@@ -89,10 +89,14 @@ CREATE TABLE IF NOT EXISTS enrollments (
     class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     effective_from TEXT,
     effective_to TEXT,
+    suspended_from TEXT,
+    suspended_to TEXT,
     UNIQUE (student_id, class_id)
 );
 ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS effective_from TEXT;
 ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS effective_to TEXT;
+ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS suspended_from TEXT;
+ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS suspended_to TEXT;
 
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,

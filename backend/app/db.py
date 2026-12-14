@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS enrollments (
     class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     effective_from TEXT,
     effective_to TEXT,
+    suspended_from TEXT,
+    suspended_to TEXT,
     UNIQUE (student_id, class_id)
 );
 
@@ -493,7 +495,7 @@ _ADDED_COLUMNS = {
     "subjects": {"syllabus": "TEXT"},
     "sessions": {"term_id": "TEXT"},
     "correction_requests": {"original_status": "TEXT", "audit_log_id": "TEXT"},
-    "enrollments": {"effective_from": "TEXT", "effective_to": "TEXT"},
+    "enrollments": {"effective_from": "TEXT", "effective_to": "TEXT", "suspended_from": "TEXT", "suspended_to": "TEXT"},
 }
 
 

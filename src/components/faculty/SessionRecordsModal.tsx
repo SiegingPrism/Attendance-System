@@ -18,7 +18,7 @@ export const SessionRecordsModal: React.FC<SessionRecordsModalProps> = ({ sessio
   const session = sessions.find((s) => s.id === sessionId) ?? null;
   const cls = session ? classes.find((c) => c.id === session.class_id) : undefined;
   const subject = cls ? subjects.find((s) => s.id === cls.subject_id) : undefined;
-  const roster = useMemo(() => (cls ? getClassEnrolledStudents(cls.id) : []), [cls, getClassEnrolledStudents]);
+  const roster = useMemo(() => (cls ? getClassEnrolledStudents(cls.id, session?.start_time.slice(0, 10)) : []), [cls, session, getClassEnrolledStudents]);
   const current = useMemo(() => (sessionId ? getSessionAttendanceMap(sessionId) : {}), [sessionId, getSessionAttendanceMap]);
 
   const [draft, setDraft] = useState<Record<string, AttendanceStatus>>({});

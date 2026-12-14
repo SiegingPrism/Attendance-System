@@ -272,7 +272,7 @@ interface AttendanceContextType {
 
   // Derived helpers
   getStudentStats: (studentId: string, termOverride?: AcademicTerm | null) => { subjectStats: SubjectAttendanceStat[]; overall: OverallAttendanceSummary };
-  getClassEnrolledStudents: (classId: string) => Student[];
+  getClassEnrolledStudents: (classId: string, onDate?: string) => Student[];
   getSessionAttendanceMap: (sessionId: string) => Record<string, AttendanceRecord>;
   resetToDefaultData: () => Promise<void>;
 }
@@ -1055,8 +1055,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   const getClassEnrolledStudents = useCallback(
-    (classId: string) => {
-      const ids = new Set(enrollments.filter((e) => e.class_id === classId).map((e) => e.student_id));
+    (classId: string, onDate?: string) => {
+      const now = new Date();
+      const targetDate = onDate || new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+      const ids = new Set(
+        enrollments
+          .filter((e) => {
+            if (e.class_id !== classId) return false;
+            if (e.effective_from && e.effective_from > targetDate) return false;
+            if (e.effective_to && e.effective_to < targetDate) return false;
+            if (e.suspended_from && e.suspended_to && e.suspended_from <= targetDate && e.suspended_to >= targetDate) {
+              return false;
+            }
+            return true;
+          })
+          .map((e) => e.student_id)
+      );
       return students.filter((s) => ids.has(s.id));
     },
     [enrollments, students]

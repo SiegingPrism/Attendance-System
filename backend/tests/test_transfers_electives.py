@@ -72,6 +72,34 @@ def test_temporary_transfer_and_elective_effective_dates(server):
     assert rc_now_to.status_code == 200
     assert rc_now_to.json()["recorded_count"] == 1
 
+    # After end_date, source enrollment automatically resumes and destination enrollment expires
+    after_end_day = (today + timedelta(days=31)).isoformat()
+    rc_resumed = admin.post(
+        "/api/roll-call",
+        json={
+            "class_id": from_cls["id"],
+            "date": after_end_day,
+            "topic": "Resumed in source section",
+            "roster": [{"student_id": stu_id, "status": "PRESENT"}],
+            "request_id": f"resumed-{new_id('r')}",
+        },
+    )
+    assert rc_resumed.status_code == 200
+    assert rc_resumed.json()["recorded_count"] == 1
+
+    rc_expired_to = admin.post(
+        "/api/roll-call",
+        json={
+            "class_id": to_cls["id"],
+            "date": after_end_day,
+            "topic": "Expired in destination",
+            "roster": [{"student_id": stu_id, "status": "PRESENT"}],
+            "request_id": f"expired-to-{new_id('r')}",
+        },
+    )
+    assert rc_expired_to.status_code == 200
+    assert rc_expired_to.json()["recorded_count"] == 0
+
     # Enroll in an elective with effective dates
     elec_cls = next((c for c in st["classes"] if c["id"] not in enrolled_ids and c["id"] != to_cls["id"]), to_cls)
     r_el = admin.post(
@@ -81,10 +109,19 @@ def test_temporary_transfer_and_elective_effective_dates(server):
     assert r_el.status_code == 200, r_el.text
 
     # Cleanup test enrollments & sessions
-    sess_ids = [rc_past.json()["session_id"], rc_now_from.json()["session_id"], rc_now_to.json()["session_id"]]
+    sess_ids = [
+        rc_past.json()["session_id"],
+        rc_now_from.json()["session_id"],
+        rc_now_to.json()["session_id"],
+        rc_resumed.json()["session_id"],
+        rc_expired_to.json()["session_id"],
+    ]
     with transaction() as conn:
         for sid_s in sess_ids:
             conn.execute("DELETE FROM records WHERE session_id = ?", (sid_s,))
             conn.execute("DELETE FROM sessions WHERE id = ?", (sid_s,))
-        conn.execute("UPDATE enrollments SET effective_to = NULL WHERE student_id = ? AND class_id = ?", (stu_id, from_cls["id"]))
+        conn.execute(
+            "UPDATE enrollments SET effective_to = NULL, suspended_from = NULL, suspended_to = NULL WHERE student_id = ? AND class_id = ?",
+            (stu_id, from_cls["id"]),
+        )
         conn.execute("DELETE FROM enrollments WHERE student_id = ? AND class_id IN (?, ?)", (stu_id, to_cls["id"], elec_cls["id"]))

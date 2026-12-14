@@ -125,8 +125,8 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     ).map((sub) => sub.class_id));
     return classes.filter((c) => c.faculty_id === currentFaculty?.id || assigned.has(c.id));
   }, [classes, currentFaculty, currentRole, substitutions]);
-  const roster = useMemo(() => (cls ? getClassEnrolledStudents(cls.id) : []), [cls, getClassEnrolledStudents]);
   const session = activeSession && activeSession.class_id === classId ? activeSession : null;
+  const roster = useMemo(() => (cls ? getClassEnrolledStudents(cls.id, session?.start_time.slice(0, 10)) : []), [cls, session, getClassEnrolledStudents]);
   const otherSession = activeSession && activeSession.class_id !== classId ? activeSession : null;
 
   const presentIds = useMemo(() => {

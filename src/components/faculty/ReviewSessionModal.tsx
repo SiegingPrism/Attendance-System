@@ -36,7 +36,7 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const enrolled = useMemo(
-    () => (session ? getClassEnrolledStudents(session.class_id) : []),
+    () => (session ? getClassEnrolledStudents(session.class_id, session.start_time.slice(0, 10)) : []),
     [session, getClassEnrolledStudents],
   );
 

@@ -168,7 +168,7 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
 
   const currentClass = classes.find((c) => c.id === activeSession.class_id) ?? null;
   const currentSubject = currentClass ? subjects.find((s) => s.id === currentClass.subject_id) : null;
-  const enrolledStudents = currentClass ? getClassEnrolledStudents(currentClass.id) : [];
+  const enrolledStudents = currentClass ? getClassEnrolledStudents(currentClass.id, activeSession?.start_time.slice(0, 10)) : [];
   const sessionRecords = records.filter((r) => r.session_id === activeSession.id);
   const presentIds = new Set(sessionRecords.filter((r) => r.status === 'PRESENT' || r.status === 'LATE').map((r) => r.student_id));
   const presentCount = presentIds.size;

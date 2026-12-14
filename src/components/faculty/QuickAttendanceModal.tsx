@@ -40,7 +40,7 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
   const activeClass = classes.find((c) => c.id === selectedClassId) || initialClass || myClasses[0];
   const activeSubject = activeClass ? subjects.find((s) => s.id === activeClass.subject_id) : null;
 
-  const enrolledStudents = activeClass ? getClassEnrolledStudents(activeClass.id) : [];
+  const enrolledStudents = activeClass ? getClassEnrolledStudents(activeClass.id, date) : [];
   const rosterKey = enrolledStudents.map((s) => s.id).join(',');
 
   // Everyone starts as PRESENT whenever the class (or its roster) changes.
