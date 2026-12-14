@@ -581,7 +581,7 @@ export const StudentDashboard: React.FC = () => {
                   borderRadius: 'var(--r-sm)',
                 }}
               >
-                {classes.length} Lectures Total
+                {myEnrolledClasses.length} Lectures
               </span>
             </div>
           </div>
@@ -592,12 +592,12 @@ export const StudentDashboard: React.FC = () => {
               display: 'flex',
               flexDirection: 'column',
               gap: '0.5rem',
-              maxHeight: 382,
+              maxHeight: 640,
               overflowY: 'auto',
               paddingRight: '0.375rem',
             }}
           >
-            {classes.map((cls) => {
+            {myEnrolledClasses.map((cls) => {
               const subject = subjects.find((s) => s.id === cls.subject_id);
               const faculty = facultyList.find((f) => f.id === cls.faculty_id);
               const isActive = activeSession?.class_id === cls.id;
@@ -617,6 +617,7 @@ export const StudentDashboard: React.FC = () => {
                 (r) =>
                   r.class_id === cls.id &&
                   r.student_id === currentStudent.id &&
+                  (r.lecture_at || r.marked_at || '').slice(0, 10) === todayIso &&
                   (r.status === 'PRESENT' || r.status === 'LATE')
               );
               const classSessions = sessions.filter((s) => s.class_id === cls.id && s.topic);
@@ -670,14 +671,18 @@ export const StudentDashboard: React.FC = () => {
                         {subject?.name}
                       </div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', display: 'flex', gap: '0.875rem', marginTop: 2, flexWrap: 'wrap' }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 3, textDecoration: isCancelled || isMovedAway ? 'line-through' : undefined }}>
-                          <Clock size={11} />
-                          {displayTime}
-                        </span>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 3, textDecoration: isCancelled || isMovedAway ? 'line-through' : undefined }}>
-                          <MapPin size={11} />
-                          {displayRoom}
-                        </span>
+                        {displayTime && (
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 3, textDecoration: isCancelled || isMovedAway ? 'line-through' : undefined }}>
+                            <Clock size={11} />
+                            {displayTime}
+                          </span>
+                        )}
+                        {displayRoom && (
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 3, textDecoration: isCancelled || isMovedAway ? 'line-through' : undefined }}>
+                            <MapPin size={11} />
+                            {displayRoom}
+                          </span>
+                        )}
                         {faculty && (
                           <span style={{ display: 'flex', alignItems: 'center', gap: 3, color: 'var(--gray-400)' }}>
                             <UserIcon size={11} />
