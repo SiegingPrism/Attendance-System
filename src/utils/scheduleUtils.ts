@@ -144,3 +144,90 @@ export function buildFacultyTodayItems(params: {
 
   return items;
 }
+
+export interface TimetableConflict {
+  type: 'ROOM' | 'INSTRUCTOR' | 'STUDENT_GROUP';
+  detail: string;
+  classAId: string;
+  classBId: string;
+}
+
+function extractDays(dayStr: string | undefined | null): Set<string> {
+  const raw = (dayStr || '').trim().toLowerCase();
+  if (!raw) return new Set();
+  if (raw === 'daily' || raw === 'today' || raw === 'everyday' || raw === 'all') {
+    return new Set(DAY_NAMES.map(([s]) => s));
+  }
+  return new Set(DAY_NAMES.filter(([s, f]) => raw.includes(s) || raw.includes(f)).map(([s]) => s));
+}
+
+function parseTimeRange(scheduleTime: string | undefined | null): [number, number] | null {
+  const raw = (scheduleTime || '').trim();
+  if (!raw) return null;
+  const matches = Array.from(raw.matchAll(/(\d{1,2}):(\d{2})\s*(am|pm)?/gi));
+  if (matches.length === 0) return null;
+  const toMins = (m: RegExpMatchArray): number => {
+    let h = Number(m[1]);
+    const min = Number(m[2]);
+    const mer = m[3]?.toLowerCase();
+    if (mer === 'pm' && h < 12) h += 12;
+    if (mer === 'am' && h === 12) h = 0;
+    return h * 60 + min;
+  };
+  const start = toMins(matches[0]);
+  let end = matches.length >= 2 ? toMins(matches[1]) : start + 60;
+  if (end <= start) end = start + 60;
+  return [start, end];
+}
+
+function pairConflicts(
+  a: Pick<CollegeClass, 'id' | 'day_of_week' | 'schedule_time' | 'room' | 'faculty_id' | 'semester' | 'division'>,
+  b: Pick<CollegeClass, 'id' | 'day_of_week' | 'schedule_time' | 'room' | 'faculty_id' | 'semester' | 'division'>,
+): TimetableConflict[] {
+  const daysA = extractDays(a.day_of_week);
+  const daysB = extractDays(b.day_of_week);
+  const sharedDays = Array.from(daysA).filter((d) => daysB.has(d));
+  if (sharedDays.length === 0) return [];
+  const rA = parseTimeRange(a.schedule_time);
+  const rB = parseTimeRange(b.schedule_time);
+  if (!rA || !rB || !(rA[0] < rB[1] && rB[0] < rA[1])) return [];
+
+  const daysLabel = sharedDays.join(', ');
+  const out: TimetableConflict[] = [];
+  const roomA = (a.room || '').trim().toLowerCase();
+  const roomB = (b.room || '').trim().toLowerCase();
+  if (roomA && roomB && roomA === roomB) {
+    out.push({ type: 'ROOM', detail: `Room ${a.room} double-booked (${daysLabel})`, classAId: a.id, classBId: b.id });
+  }
+  if (a.faculty_id && b.faculty_id && a.faculty_id === b.faculty_id) {
+    out.push({ type: 'INSTRUCTOR', detail: `Instructor double-booked (${daysLabel})`, classAId: a.id, classBId: b.id });
+  }
+  if (a.semester === b.semester && a.division.trim().toUpperCase() === b.division.trim().toUpperCase()) {
+    out.push({ type: 'STUDENT_GROUP', detail: `Sem ${a.semester} Div ${a.division.toUpperCase()} overlap (${daysLabel})`, classAId: a.id, classBId: b.id });
+  }
+  return out;
+}
+
+export function findTimetableConflicts(classes: CollegeClass[]): TimetableConflict[] {
+  const conflicts: TimetableConflict[] = [];
+  for (let i = 0; i < classes.length; i++) {
+    for (let j = i + 1; j < classes.length; j++) {
+      conflicts.push(...pairConflicts(classes[i], classes[j]));
+    }
+  }
+  return conflicts;
+}
+
+export function findCandidateConflicts(
+  candidate: Omit<CollegeClass, 'id'>,
+  existing: CollegeClass[],
+  excludeClassId?: string,
+): TimetableConflict[] {
+  const cand = { ...candidate, id: excludeClassId || 'candidate' };
+  const out: TimetableConflict[] = [];
+  for (const ex of existing) {
+    if (excludeClassId && ex.id === excludeClassId) continue;
+    out.push(...pairConflicts(cand, ex));
+  }
+  return out;
+}

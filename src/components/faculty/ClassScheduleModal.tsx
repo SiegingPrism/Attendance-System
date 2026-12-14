@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { CollegeClass } from '../../types';
+import { findCandidateConflicts } from '../../utils/scheduleUtils';
 import { X, Calendar, Clock, MapPin, BookOpen, Layers, Check } from 'lucide-react';
 
 interface ClassScheduleModalProps {
@@ -25,7 +26,7 @@ export const ClassScheduleModal: React.FC<ClassScheduleModalProps> = ({
   onClose,
   initialClass,
 }) => {
-  const { currentFaculty, subjects, addClass, updateClass } = useAttendance();
+  const { currentFaculty, subjects, classes, addClass, updateClass } = useAttendance();
 
   const isEditMode = !!initialClass;
 
@@ -231,6 +232,26 @@ export const ClassScheduleModal: React.FC<ClassScheduleModalProps> = ({
               ))}
             </div>
           </div>
+
+          {/* Conflict warning */}
+          {(() => {
+            const conflicts = currentFaculty
+              ? findCandidateConflicts(
+                  { subject_id: subjectId, faculty_id: currentFaculty.id, semester, division, day_of_week: dayOfWeek, schedule_time: scheduleTime.trim(), room: room.trim() },
+                  classes,
+                  initialClass?.id,
+                )
+              : [];
+            if (conflicts.length === 0) return null;
+            return (
+              <div className="alert alert-warning" style={{ fontSize: '0.78rem', marginBottom: '0.75rem', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+                <strong>Timetable Conflict Warning:</strong>
+                {conflicts.map((cf, i) => (
+                  <div key={i}>• {cf.type.replace('_', ' ')}: {cf.detail}</div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Footer Actions */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.625rem', paddingTop: '0.75rem', borderTop: '1px solid var(--gray-100)' }}>

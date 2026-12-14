@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { CollegeClass } from '../../types';
+import { findCandidateConflicts } from '../../utils/scheduleUtils';
 import { X, Calendar, CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface AdminClassTimetableModalProps {
@@ -49,7 +50,7 @@ export const AdminClassTimetableModal: React.FC<AdminClassTimetableModalProps> =
   preselectedFacultyId,
   onSuccess,
 }) => {
-  const { subjects, facultyList, addClass, updateClass } = useAttendance();
+  const { subjects, facultyList, classes, addClass, updateClass } = useAttendance();
 
   const [subjectId, setSubjectId] = useState('');
   const [facultyId, setFacultyId] = useState('');
@@ -354,6 +355,26 @@ export const AdminClassTimetableModal: React.FC<AdminClassTimetableModalProps> =
               </select>
             )}
           </div>
+
+          {/* Conflict warning */}
+          {(() => {
+            const finalTime = isCustomTime ? customTime.trim() : scheduleTime;
+            const finalRoom = isCustomRoom ? customRoom.trim() : room;
+            const conflicts = findCandidateConflicts(
+              { subject_id: subjectId, faculty_id: facultyId, semester, division, day_of_week: dayOfWeek, schedule_time: finalTime, room: finalRoom },
+              classes,
+              initialClass?.id,
+            );
+            if (conflicts.length === 0) return null;
+            return (
+              <div className="alert alert-warning" style={{ fontSize: '0.78rem', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+                <strong>Timetable Conflict Warning:</strong>
+                {conflicts.map((cf, i) => (
+                  <div key={i}>• {cf.type.replace('_', ' ')}: {cf.detail}</div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Info notice */}
           <div style={{ padding: '0.625rem 0.75rem', background: 'var(--blue-50)', border: '1px solid var(--blue-100)', borderRadius: 'var(--r-md)', fontSize: '0.75rem', color: 'var(--blue-800)', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

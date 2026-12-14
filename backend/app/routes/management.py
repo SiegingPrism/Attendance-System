@@ -535,6 +535,115 @@ def bulk_import_classes(body: BulkClassesIn, actor: Actor = Depends(current_acto
     return {"count": len(created)}
 
 
+_DAY_KEYS = (
+    ("mon", "monday"),
+    ("tue", "tuesday"),
+    ("wed", "wednesday"),
+    ("thu", "thursday"),
+    ("fri", "friday"),
+    ("sat", "saturday"),
+    ("sun", "sunday"),
+)
+
+
+def _extract_days(day_str: str | None) -> set[str]:
+    raw = (day_str or "").strip().lower()
+    if not raw:
+        return set()
+    if raw in ("daily", "today", "everyday", "all"):
+        return {short for short, _ in _DAY_KEYS}
+    return {short for short, full in _DAY_KEYS if short in raw or full in raw}
+
+
+def _parse_time_range(schedule_time: str | None) -> tuple[int, int] | None:
+    raw = (schedule_time or "").strip()
+    if not raw:
+        return None
+    matches = re.findall(r"(\d{1,2}):(\d{2})\s*(am|pm)?", raw, flags=re.IGNORECASE)
+    if not matches:
+        return None
+
+    def to_mins(h_s: str, m_s: str, mer: str) -> int:
+        h, m = int(h_s), int(m_s)
+        mer_l = (mer or "").lower()
+        if mer_l == "pm" and h < 12:
+            h += 12
+        elif mer_l == "am" and h == 12:
+            h = 0
+        return h * 60 + m
+
+    start = to_mins(*matches[0])
+    end = to_mins(*matches[1]) if len(matches) >= 2 else start + 60
+    if end <= start:
+        end = start + 60
+    return (start, end)
+
+
+def _pair_conflicts(a: dict, b: dict) -> list[dict]:
+    days_a = _extract_days(a.get("day_of_week"))
+    days_b = _extract_days(b.get("day_of_week"))
+    shared_days = sorted(days_a & days_b)
+    if not shared_days:
+        return []
+    range_a = _parse_time_range(a.get("schedule_time"))
+    range_b = _parse_time_range(b.get("schedule_time"))
+    if not range_a or not range_b:
+        return []
+    if not (range_a[0] < range_b[1] and range_b[0] < range_a[1]):
+        return []
+
+    out: list[dict] = []
+    room_a = (a.get("room") or "").strip().lower()
+    room_b = (b.get("room") or "").strip().lower()
+    if room_a and room_b and room_a == room_b:
+        out.append({"type": "ROOM", "detail": f"Room {a.get('room')} double-booked ({', '.join(shared_days)})"})
+    if a.get("faculty_id") and b.get("faculty_id") and a["faculty_id"] == b["faculty_id"]:
+        out.append({"type": "INSTRUCTOR", "detail": f"Instructor double-booked ({', '.join(shared_days)})"})
+    if (
+        a.get("semester") is not None
+        and b.get("semester") is not None
+        and int(a["semester"]) == int(b["semester"])
+        and (a.get("division") or "").strip().upper() == (b.get("division") or "").strip().upper()
+    ):
+        out.append({"type": "STUDENT_GROUP", "detail": f"Sem {a['semester']} Div {str(a['division']).upper()} overlap ({', '.join(shared_days)})"})
+    return out
+
+
+@router.get("/classes/conflicts")
+def list_timetable_conflicts(actor: Actor = Depends(current_actor)):
+    require_roles(actor, "FACULTY", "ADMIN")
+    with transaction(write=False) as conn:
+        all_classes = rows(conn.execute("SELECT * FROM classes").fetchall())
+    conflicts: list[dict] = []
+    for i in range(len(all_classes)):
+        for j in range(i + 1, len(all_classes)):
+            a, b = all_classes[i], all_classes[j]
+            for c in _pair_conflicts(a, b):
+                conflicts.append({**c, "class_a_id": a["id"], "class_b_id": b["id"]})
+    return {"conflicts": conflicts}
+
+
+class ConflictCheckIn(BaseModel):
+    exclude_class_id: str | None = None
+    classes: list[ClassIn] = Field(min_length=1, max_length=500)
+
+
+@router.post("/classes/check-conflicts")
+def check_timetable_conflicts(body: ConflictCheckIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "FACULTY", "ADMIN")
+    with transaction(write=False) as conn:
+        existing = rows(conn.execute("SELECT * FROM classes").fetchall())
+    if body.exclude_class_id:
+        existing = [c for c in existing if c["id"] != body.exclude_class_id]
+    conflicts: list[dict] = []
+    for idx, cand in enumerate(body.classes):
+        cdict = cand.model_dump()
+        for ex in existing:
+            for c in _pair_conflicts(cdict, ex):
+                conflicts.append({**c, "candidate_index": idx, "other_class_id": ex["id"]})
+    return {"conflicts": conflicts}
+
+
 # ── Settings & demo reset ────────────────────────────────────────────────────
 
 

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { buildAttendanceTrends, computeRecordSummary, filterRecordsByTerm } from '../../utils/attendanceCalc';
+import { findTimetableConflicts } from '../../utils/scheduleUtils';
 import { exportToCSV } from '../../utils/exportUtils';
 import { ImportStudentsModal } from './ImportStudentsModal';
 import { ImportFacultyModal } from './ImportFacultyModal';
@@ -217,6 +218,8 @@ export const AdminDashboard: React.FC = () => {
   const overallSummary = computeRecordSummary(activeTermRecords, minAttendanceThreshold);
   const collegeAvg = activeTermRecords.length > 0 ? overallSummary.pct : 0;
   const defaulters = defaultersList.length;
+
+  const timetableConflicts = findTimetableConflicts(classes);
 
   const handleExport = () => {
     const headers = ['Roll', 'Enrollment', 'Name', 'Department', 'Semester', 'Division', 'Total Conducted', 'Present', 'Absent', 'Attendance %', 'Status'];
@@ -1201,6 +1204,27 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {/* Filter toolbar */}
+            {timetableConflicts.length > 0 && (
+              <div className="alert alert-warning" style={{ marginBottom: '1rem', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <AlertTriangle size={15} /> {timetableConflicts.length} Timetable Conflict{timetableConflicts.length === 1 ? '' : 's'} Detected
+                </div>
+                <div style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {timetableConflicts.slice(0, 6).map((cf, idx) => {
+                    const clsA = classes.find((c) => c.id === cf.classAId);
+                    const clsB = classes.find((c) => c.id === cf.classBId);
+                    const subA = subjects.find((s) => s.id === clsA?.subject_id)?.code || 'Class A';
+                    const subB = subjects.find((s) => s.id === clsB?.subject_id)?.code || 'Class B';
+                    return (
+                      <div key={idx}>
+                        <strong>{cf.type.replace('_', ' ')}:</strong> {subA} ({clsA?.schedule_time}) vs {subB} ({clsB?.schedule_time}) — {cf.detail}
+                      </div>
+                    );
+                  })}
+                  {timetableConflicts.length > 6 && <div>…and {timetableConflicts.length - 6} more</div>}
+                </div>
+              </div>
+            )}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem', flexWrap: 'wrap', padding: '0.75rem 1rem', background: 'var(--gray-50)', borderRadius: 'var(--r-md)', border: '1px solid var(--gray-200)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--gray-700)' }}>
                 <Filter size={13} /> Filter By:
