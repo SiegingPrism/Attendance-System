@@ -112,6 +112,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   const [zoom, setZoom] = useState(1);
   const [enrollStudent, setEnrollStudent] = useState<Student | null>(null);
   const [isReviewOpen, setIsReviewOpen] = useState(false);
+  const [pendingMarksCount, setPendingMarksCount] = useState(0);
 
   const cls = classes.find((c) => c.id === classId) ?? null;
   const subject = cls ? subjects.find((s) => s.id === cls.subject_id) : null;
@@ -170,7 +171,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     st.settings = settings;
     st.sessionId = session?.id ?? null;
     st.mirrored = mirrored;
-    st.paused = !scanning || !!enrollStudent;
+    st.paused = !scanning || !!enrollStudent || isReviewOpen;
     for (const id of presentIds) st.marked.add(id);
   });
 
@@ -252,6 +253,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
       const st = loopState.current;
       if (!track.studentId || !st.sessionId) return;
       track.inflight = true;
+      setPendingMarksCount((c) => c + 1);
       const studentId = track.studentId;
       try {
         const res = await markAttendanceViaFace(st.sessionId, studentId, track.frames);
@@ -288,6 +290,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
         track.nextAttempt = performance.now() + RETRY_LIVENESS_MS;
       } finally {
         track.inflight = false;
+        setPendingMarksCount((c) => Math.max(0, c - 1));
       }
     },
     [markAttendanceViaFace]
@@ -391,7 +394,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
 
           // 2. Ask the server who the front-facing faces are.
           const frontal = faces.map((face, fi) => [face, fi] as const).filter(([face]) => face.frontal && face.descriptor);
-          if (frontal.length) {
+          if (!stopped && !st.paused && frontal.length) {
             const res = await identifyFaces(st.classId, frontal.map(([face]) => Array.from(face.descriptor!)));
             res.matches.forEach((m, k) => {
               const tr = faceTrack.get(frontal[k][1]);
@@ -416,23 +419,27 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
           }
 
           // 3. Enough consistent matches → let the server verify and mark.
-          for (const tr of st.tracks) {
-            if (
-              tr.studentId &&
-              st.sessionId &&
-              tr.status !== 'marked' &&
-              !tr.inflight &&
-              tr.hits >= st.settings.confirmFrames &&
-              now >= tr.nextAttempt
-            ) {
-              if (st.marked.has(tr.studentId)) tr.status = 'marked';
-              else void tryMark(tr);
+          if (!stopped && !st.paused) {
+            for (const tr of st.tracks) {
+              if (
+                tr.studentId &&
+                st.sessionId &&
+                tr.status !== 'marked' &&
+                !tr.inflight &&
+                tr.hits >= st.settings.confirmFrames &&
+                now >= tr.nextAttempt
+              ) {
+                if (st.marked.has(tr.studentId)) tr.status = 'marked';
+                else void tryMark(tr);
+              }
             }
           }
 
-          if (!stopped) {
+          if (!stopped && !st.paused) {
             setTracksView(st.tracks.filter((tr) => tr.lastFrame === frameNo).map((tr) => ({ ...tr })));
             draw(st.tracks);
+          } else if (st.paused) {
+            draw([]);
           }
           frames++;
           const elapsed = performance.now() - fpsWindow;
@@ -493,6 +500,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
 
   const handleEndSession = () => {
     if (!session) return;
+    loopState.current.paused = true;
     setIsReviewOpen(true);
   };
 
@@ -839,6 +847,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
       <ReviewSessionModal
         session={session}
         isOpen={isReviewOpen}
+        pendingMarks={pendingMarksCount > 0}
         onClose={() => setIsReviewOpen(false)}
         onClosed={(res) => {
           setNotice(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);

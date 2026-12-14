@@ -7,6 +7,7 @@ import { Camera, QrCode, Edit3, AlertCircle, CheckCircle2, Power, X } from 'luci
 interface ReviewSessionModalProps {
   session: AttendanceSession | null;
   isOpen: boolean;
+  pendingMarks?: boolean;
   onClose: () => void;
   onClosed?: (res: { present: number; marked_absent: number }) => void;
 }
@@ -16,6 +17,7 @@ type ReviewFilter = 'ALL' | 'UNMARKED' | 'FACE' | 'QR' | 'MANUAL';
 export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
   session,
   isOpen,
+  pendingMarks = false,
   onClose,
   onClosed,
 }) => {
@@ -79,6 +81,8 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
     return true;
   });
 
+  const isBusy = updatingId !== null || pendingMarks;
+
   const handleSetStatus = async (studentId: string, status: AttendanceStatus) => {
     if (updatingId || closing) return;
     setUpdatingId(studentId);
@@ -93,7 +97,7 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
   };
 
   const handleConfirmClose = async () => {
-    if (closing) return;
+    if (closing || isBusy) return;
     setClosing(true);
     setError(null);
     try {
@@ -107,8 +111,14 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
     }
   };
 
+  const handleKeepOpen = () => {
+    if (closing) return;
+    setError(null);
+    onClose();
+  };
+
   return (
-    <div className="modal-overlay" onClick={closing ? undefined : onClose} style={{ zIndex: 350 }}>
+    <div className="modal-overlay" onClick={handleKeepOpen} style={{ zIndex: 350 }}>
       <div className="modal-content" style={{ maxWidth: 780, width: '95%' }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.875rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border)' }}>
           <div>
@@ -119,7 +129,7 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
               {sub?.name || 'Class'} · Sem {cls?.semester}-{cls?.division} · {enrolled.length} enrolled students
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={closing} aria-label="Close">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={handleKeepOpen} disabled={closing} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -251,7 +261,17 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            {unmarkedCount > 0 ? (
+            {pendingMarks ? (
+              <>
+                <AlertCircle size={14} color="var(--blue-600)" />
+                Waiting for in-flight camera mark to finish…
+              </>
+            ) : updatingId ? (
+              <>
+                <AlertCircle size={14} color="var(--blue-600)" />
+                Saving attendance correction…
+              </>
+            ) : unmarkedCount > 0 ? (
               <>
                 <AlertCircle size={14} color="var(--amber-600)" />
                 {unmarkedCount} unmarked student(s) will be recorded Absent (or Excused if on approved leave).
@@ -264,11 +284,11 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
             )}
           </span>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={closing}>
+            <button type="button" className="btn btn-secondary" onClick={handleKeepOpen} disabled={closing}>
               Keep Session Open
             </button>
-            <button type="button" className="btn btn-danger" onClick={handleConfirmClose} disabled={closing}>
-              <Power size={14} /> {closing ? 'Closing…' : 'Confirm & End Session'}
+            <button type="button" className="btn btn-danger" onClick={handleConfirmClose} disabled={closing || isBusy}>
+              <Power size={14} /> {closing ? 'Closing…' : pendingMarks ? 'Syncing Camera…' : updatingId ? 'Saving…' : 'Confirm & End Session'}
             </button>
           </div>
         </div>
