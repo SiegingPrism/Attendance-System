@@ -14,7 +14,7 @@ from ..config import settings
 from ..db import get_setting, new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
 from ..security import hash_token
-from ..services import add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_session, is_enrolled, log_audit, subject_name_for_class, upsert_record
+from ..services import add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
 
 router = APIRouter(prefix="/api", tags=["academic"])
 
@@ -419,15 +419,17 @@ def parent_summary(token: str):
         if not stu:
             raise HTTPException(404, "Student not found.")
         threshold = float(get_setting(conn, "min_attendance_threshold", 0.75))
+        term_clause, term_params = term_record_filter(conn, "r", "sess")
         records_rows = all_rows(
             conn,
-            """SELECT r.id, r.class_id, r.status, r.marked_at, s.name AS subject_name, s.code AS subject_code
+            f"""SELECT r.id, r.class_id, r.status, r.marked_at, s.name AS subject_name, s.code AS subject_code
                FROM records r
+               LEFT JOIN sessions sess ON sess.id = r.session_id
                LEFT JOIN classes c ON c.id = r.class_id
                LEFT JOIN subjects s ON s.id = c.subject_id
-               WHERE r.student_id = ?
+               WHERE r.student_id = ? AND {term_clause}
                ORDER BY r.marked_at DESC""",
-            (stu["id"],),
+            (stu["id"], *term_params),
         )
         total = len(records_rows)
         attended = sum(1 for r in records_rows if r["status"] in ("PRESENT", "LATE", "EXCUSED"))

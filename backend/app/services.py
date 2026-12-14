@@ -33,6 +33,7 @@ def student_out(r: dict[str, Any], face: dict[str, Any] | None, include_face_det
 
 def session_out(r: dict[str, Any]) -> dict[str, Any]:
     out = {k: r[k] for k in ("id", "class_id", "faculty_id", "start_time", "end_time", "status", "topic", "mode")}
+    out["term_id"] = r.get("term_id")
     out["require_location"] = bool(r.get("require_location"))
     # QR codes are fetched from /api/sessions/{id}/qr by the session owner only.
     out["qr_token"] = ""
@@ -236,6 +237,37 @@ def deliver_alert(
     return status, error
 
 
+def active_term(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    return row(
+        conn.execute(
+            "SELECT * FROM academic_terms WHERE status = 'ACTIVE' ORDER BY start_date DESC, created_at DESC LIMIT 1"
+        ).fetchone()
+    )
+
+
+def active_term_id(conn: sqlite3.Connection) -> str | None:
+    term = active_term(conn)
+    return term["id"] if term else None
+
+
+def term_record_filter(
+    conn: sqlite3.Connection,
+    record_alias: str = "r",
+    session_alias: str = "s",
+) -> tuple[str, tuple[Any, ...]]:
+    """SQL predicate + params scoping attendance records to the active term when terms are configured."""
+    term = active_term(conn)
+    if term is not None:
+        return (
+            f"({session_alias}.term_id = ? OR ({session_alias}.term_id IS NULL "
+            f"AND substr(COALESCE({session_alias}.start_time, {record_alias}.marked_at), 1, 10) BETWEEN ? AND ?))",
+            (term["id"], term["start_date"], term["end_date"]),
+        )
+    if conn.execute("SELECT 1 FROM academic_terms LIMIT 1").fetchone() is not None:
+        return ("1 = 0", ())
+    return ("1 = 1", ())
+
+
 def check_early_warnings(
     conn: sqlite3.Connection,
     class_id: str,
@@ -249,14 +281,16 @@ def check_early_warnings(
     threshold = float(get_setting(conn, "min_attendance_threshold", 0.75))
     warn_cutoff = threshold + 0.05
     placeholders = ", ".join("?" for _ in sids)
+    term_clause, term_params = term_record_filter(conn, "r", "s")
     stats = conn.execute(
-        f"""SELECT student_id,
-                   SUM(CASE WHEN status IN ('PRESENT', 'LATE', 'EXCUSED') THEN 1 ELSE 0 END) AS attended,
+        f"""SELECT r.student_id,
+                   SUM(CASE WHEN r.status IN ('PRESENT', 'LATE', 'EXCUSED') THEN 1 ELSE 0 END) AS attended,
                    COUNT(*) AS total
-            FROM records
-            WHERE student_id IN ({placeholders})
-            GROUP BY student_id""",
-        tuple(sids),
+            FROM records r
+            LEFT JOIN sessions s ON s.id = r.session_id
+            WHERE r.student_id IN ({placeholders}) AND {term_clause}
+            GROUP BY r.student_id""",
+        (*sids, *term_params),
     ).fetchall()
 
     recent_cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")

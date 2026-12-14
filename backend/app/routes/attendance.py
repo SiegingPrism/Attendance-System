@@ -16,7 +16,7 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    close_session, finalize_absences, flush_queued_alerts, get_session, is_enrolled, log_audit, session_out, subject_name_for_class, upsert_record,
+    active_term_id, close_session, finalize_absences, flush_queued_alerts, get_session, is_enrolled, log_audit, session_out, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
@@ -138,10 +138,13 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
             "latitude": body.latitude if body.require_location else None,
             "longitude": body.longitude if body.require_location else None,
             "radius_m": (body.radius_m or settings.default_geofence_m) if body.require_location else None,
+            "term_id": active_term_id(conn),
         }
         conn.execute(
-            """INSERT INTO sessions VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :require_location, :latitude, :longitude, :radius_m)""",
+            """INSERT INTO sessions
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id)
+               VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
+               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id)""",
             sess,
         )
     if pending_alerts:
@@ -378,11 +381,14 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
             "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,
+            "term_id": active_term_id(conn),
         }
         sess["end_time"] = sess["start_time"]
         conn.execute(
-            """INSERT INTO sessions VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :require_location, :latitude, :longitude, :radius_m)""",
+            """INSERT INTO sessions
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id)
+               VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
+               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id)""",
             sess,
         )
         count = 0

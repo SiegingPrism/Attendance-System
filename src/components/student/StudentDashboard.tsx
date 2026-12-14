@@ -17,7 +17,7 @@ import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { FaceEnrollmentModal } from './FaceEnrollmentModal';
 import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
-import { estimateUpcomingLectures } from '../../utils/attendanceCalc';
+import { estimateUpcomingLectures, filterRecordsByTerm } from '../../utils/attendanceCalc';
 
 export const StudentDashboard: React.FC = () => {
   const {
@@ -31,6 +31,8 @@ export const StudentDashboard: React.FC = () => {
     activeSession,
     minAttendanceThreshold,
     academicEvents,
+    academicTerms,
+    activeTerm,
     extraClasses,
     notifications,
     createParentLink,
@@ -92,6 +94,7 @@ export const StudentDashboard: React.FC = () => {
           <h1>Hi, {currentStudent.name.split(' ')[0]} 👋</h1>
           <p>
             Roll {currentStudent.roll_number} · Semester {currentStudent.semester} · Division {currentStudent.division} · {currentStudent.enrollment_number}
+            {activeTerm ? ` · ${activeTerm.name}` : ''}
           </p>
         </div>
         <div className="page-header-actions" style={{ flexWrap: 'wrap' }}>
@@ -831,7 +834,12 @@ export const StudentDashboard: React.FC = () => {
 
         {viewMode === 'CALENDAR' ? (
           <AttendanceCalendarView
-            records={records.filter((r) => r.student_id === currentStudent.id)}
+            records={filterRecordsByTerm(
+              records.filter((r) => r.student_id === currentStudent.id),
+              activeTerm,
+              sessions,
+              academicTerms.length > 0,
+            )}
             classes={classes}
             subjects={subjects}
           />

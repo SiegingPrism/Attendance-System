@@ -102,8 +102,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     require_location INTEGER NOT NULL DEFAULT 0,
     latitude DOUBLE PRECISION,
     longitude DOUBLE PRECISION,
-    radius_m INTEGER
+    radius_m INTEGER,
+    term_id TEXT
 );
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS term_id TEXT;
 
 CREATE TABLE IF NOT EXISTS records (
     id TEXT PRIMARY KEY,
@@ -237,4 +239,14 @@ CREATE TABLE IF NOT EXISTS parent_tokens (
     label TEXT,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS academic_terms (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'CLOSED')),
+    closed_at TEXT,
+    created_at TEXT NOT NULL
 );

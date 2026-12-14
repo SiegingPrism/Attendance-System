@@ -117,7 +117,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     require_location INTEGER NOT NULL DEFAULT 0,
     latitude REAL,
     longitude REAL,
-    radius_m INTEGER
+    radius_m INTEGER,
+    term_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS records (
@@ -253,6 +254,16 @@ CREATE TABLE IF NOT EXISTS parent_tokens (
     label TEXT,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS academic_terms (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ACTIVE','CLOSED')),
+    closed_at TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -450,6 +461,7 @@ _ADDED_COLUMNS = {
     "records": {"face_distance": "REAL", "liveness": "TEXT"},
     "notifications": {"claimed_at": "TEXT"},
     "subjects": {"syllabus": "TEXT"},
+    "sessions": {"term_id": "TEXT"},
 }
 
 

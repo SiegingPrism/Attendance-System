@@ -10,6 +10,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AcademicEvent,
+  AcademicTerm,
   Announcement,
   AttendanceRecord,
   AttendanceSession,
@@ -43,7 +44,7 @@ import {
   removeOfflineRollCall,
   setOfflineRollCallError,
 } from '../utils/offlineQueue';
-import { calculateAttendanceMetrics } from '../utils/attendanceCalc';
+import { calculateAttendanceMetrics, filterRecordsByTerm } from '../utils/attendanceCalc';
 
 interface ServerState {
   me: { user: User; student_id: string | null; faculty_id: string | null };
@@ -60,6 +61,7 @@ interface ServerState {
   leave_applications: LeaveApplication[];
   notifications?: StudentNotification[];
   academic_events: AcademicEvent[];
+  academic_terms?: AcademicTerm[];
   extra_classes: ExtraClassSchedule[];
   substitutions?: FacultySubstitution[];
   announcements: Announcement[];
@@ -140,6 +142,8 @@ interface AttendanceContextType {
   correctionRequests: CorrectionRequest[];
   leaveApplications: LeaveApplication[];
   academicEvents: AcademicEvent[];
+  academicTerms: AcademicTerm[];
+  activeTerm: AcademicTerm | null;
   extraClasses: ExtraClassSchedule[];
   substitutions: FacultySubstitution[];
   announcements: Announcement[];
@@ -243,6 +247,10 @@ interface AttendanceContextType {
   // Calendar & extra classes
   addAcademicEvent: (event: Omit<AcademicEvent, 'id'>) => Promise<void>;
   removeAcademicEvent: (id: string) => Promise<void>;
+  createTerm: (input: { name: string; start_date: string; end_date: string; activate?: boolean }) => Promise<AcademicTerm>;
+  updateTerm: (termId: string, input: { name: string; start_date: string; end_date: string }) => Promise<AcademicTerm>;
+  closeTerm: (termId: string) => Promise<AcademicTerm>;
+  activateTerm: (termId: string) => Promise<AcademicTerm>;
   scheduleExtraClass: (extra: Omit<ExtraClassSchedule, 'id' | 'is_conducted' | 'faculty_id'> & { faculty_id?: string }) => Promise<void>;
   cancelExtraClass: (id: string) => Promise<void>;
   markExtraClassConducted: (id: string) => Promise<void>;
@@ -854,6 +862,28 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
+  const createTerm = useCallback(
+    async (input: { name: string; start_date: string; end_date: string; activate?: boolean }) =>
+      mutate<AcademicTerm>('POST', '/api/terms', { ...input, activate: input.activate ?? true }),
+    [mutate]
+  );
+
+  const updateTerm = useCallback(
+    async (termId: string, input: { name: string; start_date: string; end_date: string }) =>
+      mutate<AcademicTerm>('PUT', `/api/terms/${termId}`, input),
+    [mutate]
+  );
+
+  const closeTerm = useCallback(
+    async (termId: string) => mutate<AcademicTerm>('POST', `/api/terms/${termId}/close`),
+    [mutate]
+  );
+
+  const activateTerm = useCallback(
+    async (termId: string) => mutate<AcademicTerm>('POST', `/api/terms/${termId}/activate`),
+    [mutate]
+  );
+
   const scheduleExtraClass = useCallback(
     async (extra: Omit<ExtraClassSchedule, 'id' | 'is_conducted' | 'faculty_id'> & { faculty_id?: string }) => {
       const { faculty_id: _ignored, ...body } = extra;
@@ -900,10 +930,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // ── Derived analytics ─────────────────────────────────────────────────────
 
+  const academicTerms = useMemo(() => data?.academic_terms ?? [], [data]);
+  const activeTerm = useMemo(
+    () => academicTerms.find((t) => t.status === 'ACTIVE') ?? null,
+    [academicTerms]
+  );
+  const sessionsList = useMemo(() => data?.sessions ?? [], [data]);
+
   const getStudentStats = useCallback(
     (studentId: string) => {
       const enrolledClassIds = enrollments.filter((e) => e.student_id === studentId).map((e) => e.class_id);
-      const studentRecords = records.filter((r) => r.student_id === studentId);
+      const studentRecords = filterRecordsByTerm(
+        records.filter((r) => r.student_id === studentId),
+        activeTerm,
+        sessionsList,
+        academicTerms.length > 0,
+      );
       const allClassIds = Array.from(new Set([...enrolledClassIds, ...studentRecords.map((r) => r.class_id)]));
 
       let totalConducted = 0;
@@ -959,7 +1001,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
       return { subjectStats, overall };
     },
-    [enrollments, records, classes, subjects, facultyList, minAttendanceThreshold]
+    [enrollments, records, classes, subjects, facultyList, minAttendanceThreshold, activeTerm, sessionsList, academicTerms.length]
   );
 
   const getClassEnrolledStudents = useCallback(
@@ -1004,6 +1046,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     leaveApplications: data?.leave_applications ?? [],
     notifications: data?.notifications ?? [],
     academicEvents: data?.academic_events ?? [],
+    academicTerms,
+    activeTerm,
     extraClasses: data?.extra_classes ?? [],
     substitutions: data?.substitutions ?? [],
     announcements: data?.announcements ?? [],
@@ -1053,6 +1097,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     removeSubject,
     addAcademicEvent,
     removeAcademicEvent,
+    createTerm,
+    updateTerm,
+    closeTerm,
+    activateTerm,
     scheduleExtraClass,
     cancelExtraClass,
     markExtraClassConducted,

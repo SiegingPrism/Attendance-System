@@ -159,6 +159,7 @@ export interface AttendanceSession {
   topic?: string | null;
   mode?: 'QR' | 'FACE' | 'MANUAL';
   require_location?: boolean;
+  term_id?: string | null;
 }
 
 /** The QR currently shown for a live session (rotates every interval_sec). */
@@ -279,6 +280,16 @@ export interface StudentNotification {
   subject: string;
   body: string;
   channel: string;
+  created_at: string;
+}
+
+export interface AcademicTerm {
+  id: string;
+  name: string;
+  start_date: string; // YYYY-MM-DD
+  end_date: string;   // YYYY-MM-DD
+  status: 'ACTIVE' | 'CLOSED';
+  closed_at?: string | null;
   created_at: string;
 }
 

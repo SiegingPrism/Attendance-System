@@ -622,8 +622,103 @@ BACKUP_TABLES = (
     "extra_classes",
     "announcements",
     "substitutions",
+    "academic_terms",
     "settings",
 )
+
+
+class TermCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    activate: bool = True
+
+
+class TermUpdateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+@router.get("/terms")
+def list_terms(_actor: Actor = Depends(current_actor)):
+    with transaction(write=False) as conn:
+        return rows(conn.execute("SELECT * FROM academic_terms ORDER BY start_date DESC, created_at DESC").fetchall())
+
+
+@router.post("/terms")
+def create_term(body: TermCreateIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    if body.start_date > body.end_date:
+        raise HTTPException(400, "Term end date must be on or after the start date.")
+    ts = now_iso()
+    term_id = new_id("term")
+    status = "ACTIVE" if body.activate else "CLOSED"
+    closed_at = None if body.activate else ts
+    with transaction() as conn:
+        if body.activate:
+            conn.execute(
+                "UPDATE academic_terms SET status = 'CLOSED', closed_at = COALESCE(closed_at, ?) WHERE status = 'ACTIVE'",
+                (ts,),
+            )
+        conn.execute(
+            "INSERT INTO academic_terms(id, name, start_date, end_date, status, closed_at, created_at) VALUES (?,?,?,?,?,?,?)",
+            (term_id, body.name.strip(), body.start_date, body.end_date, status, closed_at, ts),
+        )
+        created = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+    return created
+
+
+@router.put("/terms/{term_id}")
+def update_term(term_id: str, body: TermUpdateIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    if body.start_date > body.end_date:
+        raise HTTPException(400, "Term end date must be on or after the start date.")
+    with transaction() as conn:
+        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+        if not existing:
+            raise HTTPException(404, "Term not found.")
+        conn.execute(
+            "UPDATE academic_terms SET name = ?, start_date = ?, end_date = ? WHERE id = ?",
+            (body.name.strip(), body.start_date, body.end_date, term_id),
+        )
+        return row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+
+
+@router.post("/terms/{term_id}/close")
+def close_term(term_id: str, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    ts = now_iso()
+    with transaction() as conn:
+        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+        if not existing:
+            raise HTTPException(404, "Term not found.")
+        if existing["status"] == "CLOSED":
+            return existing
+        conn.execute(
+            "UPDATE academic_terms SET status = 'CLOSED', closed_at = ? WHERE id = ?",
+            (ts, term_id),
+        )
+        return row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+
+
+@router.post("/terms/{term_id}/activate")
+def activate_term(term_id: str, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    ts = now_iso()
+    with transaction() as conn:
+        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+        if not existing:
+            raise HTTPException(404, "Term not found.")
+        conn.execute(
+            "UPDATE academic_terms SET status = 'CLOSED', closed_at = COALESCE(closed_at, ?) WHERE status = 'ACTIVE' AND id != ?",
+            (ts, term_id),
+        )
+        conn.execute(
+            "UPDATE academic_terms SET status = 'ACTIVE', closed_at = NULL WHERE id = ?",
+            (term_id,),
+        )
+        return row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
 
 
 @router.get("/admin/backup")

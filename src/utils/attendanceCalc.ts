@@ -1,4 +1,21 @@
-import type { AcademicEvent, AttendanceRecord, CollegeClass, ExtraClassSchedule } from '../types';
+import type { AcademicEvent, AcademicTerm, AttendanceRecord, AttendanceSession, CollegeClass, ExtraClassSchedule } from '../types';
+
+export function filterRecordsByTerm(
+  records: AttendanceRecord[],
+  term: AcademicTerm | null,
+  sessions: AttendanceSession[],
+  hasAnyTerms: boolean,
+): AttendanceRecord[] {
+  if (!term) return hasAnyTerms ? [] : records;
+  const sessionTermById = new Map<string, string | null | undefined>();
+  for (const s of sessions) sessionTermById.set(s.id, s.term_id);
+  return records.filter((r) => {
+    const tid = sessionTermById.get(r.session_id);
+    if (tid) return tid === term.id;
+    const day = (r.lecture_at || r.marked_at || '').slice(0, 10);
+    return day >= term.start_date && day <= term.end_date;
+  });
+}
 
 export const isAttendedStatus = (status: string): boolean =>
   status === 'PRESENT' || status === 'LATE' || status === 'EXCUSED';

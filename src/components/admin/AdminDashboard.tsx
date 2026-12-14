@@ -9,7 +9,7 @@ import {
   KeyRound, History, RefreshCw, TrendingUp, ArrowUpCircle, Printer, Building2,
 } from 'lucide-react';
 import { api } from '../../api/client';
-import { buildAttendanceTrends, computeRecordSummary } from '../../utils/attendanceCalc';
+import { buildAttendanceTrends, computeRecordSummary, filterRecordsByTerm } from '../../utils/attendanceCalc';
 import { exportToCSV } from '../../utils/exportUtils';
 import { ImportStudentsModal } from './ImportStudentsModal';
 import { ImportFacultyModal } from './ImportFacultyModal';
@@ -30,6 +30,7 @@ export const AdminDashboard: React.FC = () => {
     students, facultyList, subjects, classes, records, sessions,
     addAnnouncement, minAttendanceThreshold, setMinAttendanceThreshold, resetStudentPassword,
     removeStudent, removeFaculty, removeClass, departments,
+    academicTerms, activeTerm, createTerm, updateTerm, closeTerm, activateTerm,
   } = useAttendance();
 
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
@@ -80,6 +81,7 @@ export const AdminDashboard: React.FC = () => {
   const [enrollingStudent, setEnrollingStudent] = useState<Student | null>(null);
 
   // Filters for Reports tab
+  const [filterTerm, setFilterTerm] = useState<string>('ACTIVE');
   const [filterDepartment, setFilterDepartment] = useState<string>('ALL');
   const [filterSemester, setFilterSemester] = useState<string>('ALL');
   const [filterDivision, setFilterDivision] = useState<string>('ALL');
@@ -88,6 +90,17 @@ export const AdminDashboard: React.FC = () => {
   const [filterToDate, setFilterToDate] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'DEFAULTER' | 'ELIGIBLE'>('ALL');
   const [reportSearch, setReportSearch] = useState('');
+
+  // Academic Term form state (Settings tab)
+  const [termName, setTermName] = useState('');
+  const [termStart, setTermStart] = useState('');
+  const [termEnd, setTermEnd] = useState('');
+  const [termActivate, setTermActivate] = useState(true);
+  const [editingTermId, setEditingTermId] = useState<string | null>(null);
+  const [editTermName, setEditTermName] = useState('');
+  const [editTermStart, setEditTermStart] = useState('');
+  const [editTermEnd, setEditTermEnd] = useState('');
+  const [termBusy, setTermBusy] = useState(false);
 
   const [studentSearch, setStudentSearch] = useState('');
   const [facultySearch, setFacultySearch] = useState('');
@@ -105,7 +118,19 @@ export const AdminDashboard: React.FC = () => {
       ? null
       : new Set(classes.filter((c) => c.subject_id === filterSubject).map((c) => c.id));
 
-  const scopedRecords = records.filter((r) => {
+  const activeTermRecords = filterRecordsByTerm(records, activeTerm, sessions, academicTerms.length > 0);
+  const selectedReportTerm =
+    filterTerm === 'ACTIVE'
+      ? activeTerm
+      : filterTerm === 'ALL'
+        ? null
+        : academicTerms.find((t) => t.id === filterTerm) ?? null;
+  const termScopedRecords =
+    filterTerm === 'ALL'
+      ? records
+      : filterRecordsByTerm(records, selectedReportTerm, sessions, academicTerms.length > 0);
+
+  const scopedRecords = termScopedRecords.filter((r) => {
     if (subjectClassIds && !subjectClassIds.has(r.class_id)) return false;
     const day = (r.lecture_at || r.marked_at || '').slice(0, 10);
     if (filterFromDate && day < filterFromDate) return false;
@@ -114,7 +139,7 @@ export const AdminDashboard: React.FC = () => {
   });
 
   const overallStudentStats = students.map((stu) => {
-    const rs = records.filter((r) => r.student_id === stu.id);
+    const rs = activeTermRecords.filter((r) => r.student_id === stu.id);
     const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold);
     return { student: stu, total: conducted, present: attended, absent, pct, isLow: conducted > 0 && isLow };
   });
@@ -151,8 +176,8 @@ export const AdminDashboard: React.FC = () => {
   );
   const defaultersList = overallStudentStats.filter((s) => s.isLow);
 
-  const overallSummary = computeRecordSummary(records, minAttendanceThreshold);
-  const collegeAvg = records.length > 0 ? overallSummary.pct : 0;
+  const overallSummary = computeRecordSummary(activeTermRecords, minAttendanceThreshold);
+  const collegeAvg = activeTermRecords.length > 0 ? overallSummary.pct : 0;
   const defaulters = defaultersList.length;
 
   const handleExport = () => {
@@ -450,6 +475,25 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
 
+              {/* Term filter */}
+              <select
+                className="form-select form-select-sm"
+                style={{ width: 'auto' }}
+                value={filterTerm}
+                onChange={(e) => setFilterTerm(e.target.value)}
+                aria-label="Filter by academic term"
+              >
+                <option value="ACTIVE">
+                  {activeTerm ? `Active Term: ${activeTerm.name}` : academicTerms.length > 0 ? 'Active Term (None)' : 'Current Term (All)'}
+                </option>
+                <option value="ALL">All Terms (History)</option>
+                {academicTerms.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.start_date} – {t.end_date}) {t.status === 'CLOSED' ? '[Closed]' : '[Active]'}
+                  </option>
+                ))}
+              </select>
+
               {/* Department filter */}
               <select
                 className="form-select form-select-sm"
@@ -533,10 +577,11 @@ export const AdminDashboard: React.FC = () => {
                 <option value="ELIGIBLE">Eligible (≥{Math.round(minAttendanceThreshold * 100)}%)</option>
               </select>
 
-              {(filterDepartment !== 'ALL' || filterSemester !== 'ALL' || filterDivision !== 'ALL' || filterSubject !== 'ALL' || filterFromDate || filterToDate || filterStatus !== 'ALL' || reportSearch) && (
+              {(filterTerm !== 'ACTIVE' || filterDepartment !== 'ALL' || filterSemester !== 'ALL' || filterDivision !== 'ALL' || filterSubject !== 'ALL' || filterFromDate || filterToDate || filterStatus !== 'ALL' || reportSearch) && (
                 <button
                   className="btn btn-ghost btn-xs"
                   onClick={() => {
+                    setFilterTerm('ACTIVE');
                     setFilterDepartment('ALL');
                     setFilterSemester('ALL');
                     setFilterDivision('ALL');
@@ -1160,6 +1205,7 @@ export const AdminDashboard: React.FC = () => {
 
         {/* ── SETTINGS ── */}
         {activeTab === 'SETTINGS' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           <div className="grid-2">
             {/* Rules */}
             <div style={{ padding: '1.25rem', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-lg)', background: 'var(--gray-50)' }}>
@@ -1239,6 +1285,198 @@ export const AdminDashboard: React.FC = () => {
                 </button>
               </form>
             </div>
+          </div>
+
+          {/* Academic Term Management */}
+          <div style={{ padding: '1.25rem', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-lg)', background: 'var(--gray-50)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.9375rem', color: 'var(--gray-900)' }}>Academic Term Management</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--gray-500)' }}>
+                  Active term dates control attendance percentages, eligibility, and warning alerts. Closed terms remain available in Reports.
+                </div>
+              </div>
+              {activeTerm && (
+                <span className="badge badge-success">
+                  Active: {activeTerm.name} ({activeTerm.start_date} – {activeTerm.end_date})
+                </span>
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!termName.trim() || !termStart || !termEnd || termBusy) return;
+                setTermBusy(true);
+                try {
+                  await createTerm({ name: termName.trim(), start_date: termStart, end_date: termEnd, activate: termActivate });
+                  setTermName('');
+                  setTermStart('');
+                  setTermEnd('');
+                  setAdminToastMsg('Academic term created.');
+                } catch {
+                  // handled by api client
+                } finally {
+                  setTermBusy(false);
+                }
+              }}
+              style={{ display: 'flex', gap: '0.625rem', flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: '1rem' }}
+            >
+              <div style={{ flex: '1 1 180px' }}>
+                <label className="form-label" style={{ fontSize: '0.75rem' }}>Term Name</label>
+                <input
+                  type="text"
+                  className="form-input form-input-sm"
+                  placeholder="e.g. Spring 2027"
+                  value={termName}
+                  onChange={(e) => setTermName(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.75rem' }}>Start Date</label>
+                <input type="date" className="form-input form-input-sm" value={termStart} onChange={(e) => setTermStart(e.target.value)} required />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.75rem' }}>End Date</label>
+                <input type="date" className="form-input form-input-sm" value={termEnd} onChange={(e) => setTermEnd(e.target.value)} required />
+              </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', paddingBottom: 6, cursor: 'pointer' }}>
+                <input type="checkbox" checked={termActivate} onChange={(e) => setTermActivate(e.target.checked)} />
+                Set active immediately
+              </label>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={termBusy}>
+                <Plus size={13} /> Add Term
+              </button>
+            </form>
+
+            {academicTerms.length === 0 ? (
+              <div style={{ fontSize: '0.8125rem', color: 'var(--gray-500)', padding: '0.5rem 0' }}>
+                No academic terms configured yet. All attendance records are currently included in active calculations.
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Term</th>
+                      <th>Dates</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {academicTerms.map((term) => {
+                      const isEditing = editingTermId === term.id;
+                      return (
+                        <tr key={term.id}>
+                          <td style={{ fontWeight: 600 }}>
+                            {isEditing ? (
+                              <input type="text" className="form-input form-input-sm" value={editTermName} onChange={(e) => setEditTermName(e.target.value)} />
+                            ) : term.name}
+                          </td>
+                          <td>
+                            {isEditing ? (
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <input type="date" className="form-input form-input-sm" value={editTermStart} onChange={(e) => setEditTermStart(e.target.value)} />
+                                <input type="date" className="form-input form-input-sm" value={editTermEnd} onChange={(e) => setEditTermEnd(e.target.value)} />
+                              </div>
+                            ) : (
+                              `${term.start_date} – ${term.end_date}`
+                            )}
+                          </td>
+                          <td>
+                            <span className={`badge ${term.status === 'ACTIVE' ? 'badge-success' : 'badge-info'}`}>
+                              {term.status === 'ACTIVE' ? 'Active' : 'Closed'}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {isEditing ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-xs"
+                                  disabled={termBusy}
+                                  onClick={async () => {
+                                    setTermBusy(true);
+                                    try {
+                                      await updateTerm(term.id, { name: editTermName, start_date: editTermStart, end_date: editTermEnd });
+                                      setEditingTermId(null);
+                                      setAdminToastMsg('Term updated.');
+                                    } finally {
+                                      setTermBusy(false);
+                                    }
+                                  }}
+                                >
+                                  Save
+                                </button>
+                                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setEditingTermId(null)} style={{ marginLeft: 4 }}>
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-xs"
+                                  onClick={() => {
+                                    setEditingTermId(term.id);
+                                    setEditTermName(term.name);
+                                    setEditTermStart(term.start_date);
+                                    setEditTermEnd(term.end_date);
+                                  }}
+                                >
+                                  Edit Dates
+                                </button>
+                                {term.status === 'ACTIVE' ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-xs"
+                                    disabled={termBusy}
+                                    style={{ marginLeft: 4 }}
+                                    onClick={async () => {
+                                      if (!window.confirm(`Close "${term.name}"? It will remain available in Reports.`)) return;
+                                      setTermBusy(true);
+                                      try {
+                                        await closeTerm(term.id);
+                                        setAdminToastMsg(`Term "${term.name}" closed.`);
+                                      } finally {
+                                        setTermBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    Close Term
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-xs"
+                                    disabled={termBusy}
+                                    style={{ marginLeft: 4 }}
+                                    onClick={async () => {
+                                      setTermBusy(true);
+                                      try {
+                                        await activateTerm(term.id);
+                                        setAdminToastMsg(`Term "${term.name}" is now active.`);
+                                      } finally {
+                                        setTermBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    Set Active
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
           </div>
         )}
 
