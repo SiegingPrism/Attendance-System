@@ -397,7 +397,7 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
         ts = now_iso()
         audit_rows: list[tuple] = []
         for entry in body.roster:
-            if not is_enrolled(conn, entry.student_id, cls["id"]):
+            if not is_enrolled(conn, entry.student_id, cls["id"], on_date=body.date):
                 continue
             upsert_record(conn, sess, entry.student_id, entry.status, "MANUAL", actor.user["id"])
             audit_rows.append((

@@ -142,6 +142,8 @@ export interface Enrollment {
   id: string;
   student_id: string;
   class_id: string;
+  effective_from?: string | null;
+  effective_to?: string | null;
 }
 
 export interface AttendanceSession {

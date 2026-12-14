@@ -72,14 +72,29 @@ def enroll_cohort_in_class(conn: sqlite3.Connection, cls: dict[str, Any]) -> int
     return cur.rowcount
 
 
-def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str) -> bool:
+def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str, *, on_date: str | None = None) -> bool:
+    check_date = on_date or now_iso()[:10]
     return conn.execute(
-        "SELECT 1 FROM enrollments WHERE student_id = ? AND class_id = ?", (student_id, class_id)
+        """SELECT 1 FROM enrollments
+           WHERE student_id = ? AND class_id = ?
+             AND (effective_from IS NULL OR effective_from <= ?)
+             AND (effective_to IS NULL OR effective_to >= ?)""",
+        (student_id, class_id, check_date, check_date),
     ).fetchone() is not None
 
 
-def enrolled_student_ids(conn: sqlite3.Connection, class_id: str) -> list[str]:
-    return [r[0] for r in conn.execute("SELECT student_id FROM enrollments WHERE class_id = ?", (class_id,))]
+def enrolled_student_ids(conn: sqlite3.Connection, class_id: str, *, on_date: str | None = None) -> list[str]:
+    check_date = on_date or now_iso()[:10]
+    return [
+        r[0]
+        for r in conn.execute(
+            """SELECT student_id FROM enrollments
+               WHERE class_id = ?
+                 AND (effective_from IS NULL OR effective_from <= ?)
+                 AND (effective_to IS NULL OR effective_to >= ?)""",
+            (class_id, check_date, check_date),
+        )
+    ]
 
 
 # ── Leave ────────────────────────────────────────────────────────────────────
@@ -150,7 +165,7 @@ def finalize_absences(
     day = session["start_time"][:10]
     have = {r[0] for r in conn.execute("SELECT student_id FROM records WHERE session_id = ?", (session["id"],))}
     count = 0
-    for sid in enrolled_student_ids(conn, session["class_id"]):
+    for sid in enrolled_student_ids(conn, session["class_id"], on_date=day):
         if sid in have:
             continue
         status = "EXCUSED" if has_approved_leave(conn, sid, day) else "ABSENT"

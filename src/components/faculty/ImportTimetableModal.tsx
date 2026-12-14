@@ -4,6 +4,7 @@ import {
   X, Upload, Calendar, Download, CheckCircle2,
   AlertTriangle, ArrowRight, FileText, } from 'lucide-react';
 import { Subject } from '../../types';
+import { findBulkCandidateConflicts } from '../../utils/scheduleUtils';
 
 interface ImportTimetableModalProps {
   isOpen: boolean;
@@ -24,7 +25,7 @@ interface ParsedTimetableRow {
 }
 
 export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOpen, onClose }) => {
-  const { currentFaculty, subjects, bulkImportClasses } = useAttendance();
+  const { currentFaculty, subjects, classes, bulkImportClasses } = useAttendance();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState<string>('');
@@ -189,7 +190,24 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
     }
   };
 
-  const validCount = parsedRows.filter((r) => r.isValid).length;
+  const validRows = parsedRows.filter((r) => r.isValid);
+  const validCount = validRows.length;
+  const bulkConflicts = findBulkCandidateConflicts(
+    parsedRows
+      .map((r, idx) => ({ row: r, spreadsheetRow: idx + 2 }))
+      .filter(({ row }) => row.isValid)
+      .map(({ row, spreadsheetRow }) => ({
+        subject_id: row.subject_id,
+        faculty_id: currentFaculty.id,
+        semester: row.semester,
+        division: row.division,
+        room: row.room,
+        day_of_week: row.day_of_week,
+        schedule_time: row.schedule_time,
+        spreadsheetRow,
+      })),
+    replaceExisting ? classes.filter((c) => c.faculty_id !== currentFaculty.id) : classes,
+  );
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -416,6 +434,19 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
                     </tbody>
                   </table>
                 </div>
+
+                {/* Conflict preview */}
+                {bulkConflicts.length > 0 && (
+                  <div className="alert alert-warning" style={{ marginTop: '0.75rem', fontSize: '0.78rem', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+                    <strong>{bulkConflicts.length} Timetable Conflict{bulkConflicts.length === 1 ? '' : 's'} Found:</strong>
+                    {bulkConflicts.slice(0, 6).map((cf, idx) => (
+                      <div key={idx}>
+                        • {cf.rowB ? `Row ${cf.rowA} & Row ${cf.rowB}` : `Row ${cf.rowA} vs existing timetable`}: {cf.type.replace('_', ' ')} — {cf.detail}
+                      </div>
+                    ))}
+                    {bulkConflicts.length > 6 && <div>…and {bulkConflicts.length - 6} more</div>}
+                  </div>
+                )}
 
                 {/* Import options */}
                 <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>

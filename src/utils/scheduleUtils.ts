@@ -231,3 +231,32 @@ export function findCandidateConflicts(
   }
   return out;
 }
+
+export interface BulkCandidateConflict extends TimetableConflict {
+  rowA: number; // 1-based spreadsheet row (header = row 1, first data row = row 2)
+  rowB?: number;
+}
+
+export function findBulkCandidateConflicts(
+  candidates: Array<Omit<CollegeClass, 'id'> & { spreadsheetRow?: number }>,
+  existing: CollegeClass[],
+): BulkCandidateConflict[] {
+  const out: BulkCandidateConflict[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const rowA = candidates[i].spreadsheetRow ?? i + 2;
+    const candA = { ...candidates[i], id: `row-${rowA}` };
+    for (const ex of existing) {
+      for (const cf of pairConflicts(candA, ex)) {
+        out.push({ ...cf, rowA });
+      }
+    }
+    for (let j = i + 1; j < candidates.length; j++) {
+      const rowB = candidates[j].spreadsheetRow ?? j + 2;
+      const candB = { ...candidates[j], id: `row-${rowB}` };
+      for (const cf of pairConflicts(candA, candB)) {
+        out.push({ ...cf, rowA, rowB });
+      }
+    }
+  }
+  return out;
+}

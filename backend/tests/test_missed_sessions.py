@@ -154,6 +154,21 @@ def test_lecture_reschedule_and_cancel_overrides(server):
     # Restoring removes the override
     assert faculty.delete(f"/api/lecture-overrides/{ov['id']}").status_code == 200
 
+    # Moving onto a date that already has a regular lecture for the same class is rejected (400)
+    next_same_weekday = (date.fromisoformat(orig_day) + timedelta(days=7)).isoformat()
+    r_dup = faculty.post(
+        "/api/lecture-overrides",
+        json={
+            "class_id": cls["id"],
+            "original_date": orig_day,
+            "status": "RESCHEDULED",
+            "new_date": next_same_weekday,
+            "new_schedule_time": "04:00 PM - 05:00 PM",
+            "new_room": "Room 999",
+        },
+    )
+    assert r_dup.status_code == 400
+
     # Restore any sessions
     with transaction() as conn:
         for s in saved_sessions:

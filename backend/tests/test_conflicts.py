@@ -78,3 +78,35 @@ def test_timetable_conflict_detection(server):
     r_list = admin.get("/api/classes/conflicts")
     assert r_list.status_code == 200
     assert "conflicts" in r_list.json()
+
+    # Candidate-to-candidate conflicts within the same bulk upload report spreadsheet row numbers
+    r_bulk = admin.post(
+        "/api/classes/check-conflicts",
+        json={
+            "classes": [
+                {
+                    "subject_id": existing["subject_id"],
+                    "faculty_id": existing["faculty_id"],
+                    "semester": 8,
+                    "division": "Z",
+                    "room": "Room 888",
+                    "schedule_time": "08:00 AM - 09:00 AM",
+                    "day_of_week": "Sunday",
+                },
+                {
+                    "subject_id": existing["subject_id"],
+                    "faculty_id": existing["faculty_id"],
+                    "semester": 8,
+                    "division": "Z",
+                    "room": "Room 888",
+                    "schedule_time": "08:30 AM - 09:30 AM",
+                    "day_of_week": "Sunday",
+                },
+            ]
+        },
+    )
+    assert r_bulk.status_code == 200, r_bulk.text
+    bulk_cfs = r_bulk.json()["conflicts"]
+    assert any(c.get("row_a") == 2 and c.get("row_b") == 3 and c["type"] == "ROOM" for c in bulk_cfs)
+    assert any(c.get("row_a") == 2 and c.get("row_b") == 3 and c["type"] == "INSTRUCTOR" for c in bulk_cfs)
+    assert any(c.get("row_a") == 2 and c.get("row_b") == 3 and c["type"] == "STUDENT_GROUP" for c in bulk_cfs)

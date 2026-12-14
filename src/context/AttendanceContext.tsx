@@ -229,6 +229,8 @@ interface AttendanceContextType {
   resetStudentPassword: (studentId: string) => Promise<string>;
   getStudentEnrolledClassIds: (studentId: string) => string[];
   updateStudentEnrollments: (studentId: string, classIds: string[]) => Promise<void>;
+  transferStudent: (studentId: string, input: { from_class_id: string; to_class_id: string; effective_date: string; end_date?: string }) => Promise<void>;
+  enrollElective: (studentId: string, input: { class_id: string; effective_from?: string; effective_to?: string }) => Promise<void>;
   promoteStudents: (input: {
     studentIds: string[];
     targetSemester: number;
@@ -804,6 +806,20 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
+  const transferStudent = useCallback(
+    async (studentId: string, input: { from_class_id: string; to_class_id: string; effective_date: string; end_date?: string }) => {
+      await mutate('POST', `/api/students/${studentId}/transfer`, input);
+    },
+    [mutate]
+  );
+
+  const enrollElective = useCallback(
+    async (studentId: string, input: { class_id: string; effective_from?: string; effective_to?: string }) => {
+      await mutate('POST', `/api/students/${studentId}/elective`, input);
+    },
+    [mutate]
+  );
+
   const promoteStudents = useCallback(
     async (input: {
       studentIds: string[];
@@ -1124,6 +1140,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     resetStudentPassword,
     getStudentEnrolledClassIds,
     updateStudentEnrollments,
+    transferStudent,
+    enrollElective,
     promoteStudents,
     addFaculty,
     removeFaculty,

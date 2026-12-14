@@ -1,6 +1,7 @@
 """Admin / faculty management of students, faculty, subjects, classes and settings."""
 from __future__ import annotations
 
+from datetime import date, timedelta
 import json
 import re
 from typing import Literal
@@ -14,7 +15,7 @@ from ..deps import Actor, current_actor, require_class_access, require_roles
 from ..security import generate_temp_password, hash_password
 from ..config import settings
 from ..seed import seed_database, wipe
-from ..services import enroll_cohort_in_class, enroll_student_in_cohort
+from ..services import enroll_cohort_in_class, enroll_student_in_cohort, log_audit
 
 router = APIRouter(prefix="/api", tags=["management"])
 
@@ -636,11 +637,14 @@ def check_timetable_conflicts(body: ConflictCheckIn, actor: Actor = Depends(curr
     if body.exclude_class_id:
         existing = [c for c in existing if c["id"] != body.exclude_class_id]
     conflicts: list[dict] = []
-    for idx, cand in enumerate(body.classes):
-        cdict = cand.model_dump()
+    cdicts = [cand.model_dump() for cand in body.classes]
+    for idx, cdict in enumerate(cdicts):
         for ex in existing:
             for c in _pair_conflicts(cdict, ex):
-                conflicts.append({**c, "candidate_index": idx, "other_class_id": ex["id"]})
+                conflicts.append({**c, "candidate_index": idx, "row_a": idx + 2, "other_class_id": ex["id"]})
+        for j in range(idx + 1, len(cdicts)):
+            for c in _pair_conflicts(cdict, cdicts[j]):
+                conflicts.append({**c, "candidate_index": idx, "other_candidate_index": j, "row_a": idx + 2, "row_b": j + 2})
     return {"conflicts": conflicts}
 
 
@@ -714,6 +718,84 @@ def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_act
             enrolled += enroll_student_in_cohort(conn, stu)
             promoted += 1
     return {"promoted": promoted, "enrolled": enrolled}
+
+
+class StudentTransferIn(BaseModel):
+    from_class_id: str
+    to_class_id: str
+    effective_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class StudentElectiveIn(BaseModel):
+    class_id: str
+    effective_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    effective_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+@router.post("/students/{student_id}/transfer")
+def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    if body.from_class_id == body.to_class_id:
+        raise HTTPException(400, "Source and destination classes must be different.")
+    if body.end_date and body.end_date < body.effective_date:
+        raise HTTPException(400, "End date must be on or after the effective date.")
+    prev_end = (date.fromisoformat(body.effective_date) - timedelta(days=1)).isoformat()
+    with transaction() as conn:
+        if not conn.execute("SELECT 1 FROM students WHERE id = ?", (student_id,)).fetchone():
+            raise HTTPException(404, "Student not found.")
+        if not conn.execute("SELECT 1 FROM classes WHERE id = ?", (body.to_class_id,)).fetchone():
+            raise HTTPException(404, "Destination class not found.")
+        conn.execute(
+            "UPDATE enrollments SET effective_to = ? WHERE student_id = ? AND class_id = ?",
+            (prev_end, student_id, body.from_class_id),
+        )
+        conn.execute(
+            """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(student_id, class_id) DO UPDATE SET
+                 effective_from = excluded.effective_from,
+                 effective_to = excluded.effective_to""",
+            (new_id("enr"), student_id, body.to_class_id, body.effective_date, body.end_date),
+        )
+        log_audit(
+            conn,
+            actor,
+            "STUDENT_TRANSFER",
+            student_id=student_id,
+            class_id=body.to_class_id,
+            reason=f"{body.from_class_id} -> {body.to_class_id} from {body.effective_date}" + (f" to {body.end_date}" if body.end_date else ""),
+        )
+    return {"ok": True}
+
+
+@router.post("/students/{student_id}/elective")
+def enroll_student_elective(student_id: str, body: StudentElectiveIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    if body.effective_from and body.effective_to and body.effective_to < body.effective_from:
+        raise HTTPException(400, "Effective end date must be on or after the start date.")
+    with transaction() as conn:
+        if not conn.execute("SELECT 1 FROM students WHERE id = ?", (student_id,)).fetchone():
+            raise HTTPException(404, "Student not found.")
+        if not conn.execute("SELECT 1 FROM classes WHERE id = ?", (body.class_id,)).fetchone():
+            raise HTTPException(404, "Elective class not found.")
+        conn.execute(
+            """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(student_id, class_id) DO UPDATE SET
+                 effective_from = excluded.effective_from,
+                 effective_to = excluded.effective_to""",
+            (new_id("enr"), student_id, body.class_id, body.effective_from, body.effective_to),
+        )
+        log_audit(
+            conn,
+            actor,
+            "ELECTIVE_ENROLLED",
+            student_id=student_id,
+            class_id=body.class_id,
+            reason=f"from {body.effective_from or 'immediate'}" + (f" to {body.effective_to}" if body.effective_to else ""),
+        )
+    return {"ok": True}
 
 
 BACKUP_TABLES = (

@@ -16,10 +16,18 @@ export const ManageStudentEnrollmentsModal: React.FC<ManageStudentEnrollmentsMod
   student,
   onSuccess,
 }) => {
-  const { classes, subjects, facultyList, getStudentEnrolledClassIds, updateStudentEnrollments } = useAttendance();
+  const { classes, subjects, facultyList, enrollments, getStudentEnrolledClassIds, updateStudentEnrollments, transferStudent, enrollElective } = useAttendance();
 
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [filterView, setFilterView] = useState<'all' | 'cohort' | 'enrolled'>('all');
+  const [fromClassId, setFromClassId] = useState('');
+  const [toClassId, setToClassId] = useState('');
+  const [transferDate, setTransferDate] = useState('');
+  const [transferEndDate, setTransferEndDate] = useState('');
+  const [electiveClassId, setElectiveClassId] = useState('');
+  const [electiveFrom, setElectiveFrom] = useState('');
+  const [electiveTo, setElectiveTo] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
 
   useEffect(() => {
     if (student && isOpen) {
@@ -226,6 +234,15 @@ export const ManageStudentEnrollmentsModal: React.FC<ManageStudentEnrollmentsMod
                       </div>
                       <div style={{ fontSize: '0.6875rem', color: 'var(--gray-500)', marginTop: 2 }}>
                         Sem {cls.semester}-{cls.division} · {cls.day_of_week}, {cls.schedule_time} · {cls.room}
+                        {(() => {
+                          const enr = enrollments.find((e) => e.student_id === student.id && e.class_id === cls.id);
+                          if (!enr || (!enr.effective_from && !enr.effective_to)) return null;
+                          return (
+                            <span style={{ marginLeft: 6, color: 'var(--blue-600)', fontWeight: 600 }}>
+                              ({enr.effective_from ? `from ${enr.effective_from}` : ''}{enr.effective_to ? ` to ${enr.effective_to}` : ''})
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -238,6 +255,82 @@ export const ManageStudentEnrollmentsModal: React.FC<ManageStudentEnrollmentsMod
               );
             })
           )}
+        </div>
+
+        {/* Temporary Transfer & Elective Enrollment */}
+        <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'var(--gray-50)', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-md)', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--gray-800)' }}>
+            Temporary Transfer or Elective (with Effective Dates)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto auto auto', gap: 6, alignItems: 'center' }}>
+            <select className="form-select form-select-sm" value={fromClassId} onChange={(e) => setFromClassId(e.target.value)} aria-label="Transfer from class">
+              <option value="">From class…</option>
+              {classes.filter((c) => selectedClassIds.includes(c.id)).map((c) => (
+                <option key={c.id} value={c.id}>{subjects.find((s) => s.id === c.subject_id)?.code || c.id} (Sem {c.semester}-{c.division})</option>
+              ))}
+            </select>
+            <select className="form-select form-select-sm" value={toClassId} onChange={(e) => setToClassId(e.target.value)} aria-label="Transfer to class">
+              <option value="">To class…</option>
+              {classes.filter((c) => c.id !== fromClassId).map((c) => (
+                <option key={c.id} value={c.id}>{subjects.find((s) => s.id === c.subject_id)?.code || c.id} (Sem {c.semester}-{c.division})</option>
+              ))}
+            </select>
+            <input type="date" className="form-input form-input-sm" value={transferDate} onChange={(e) => setTransferDate(e.target.value)} title="Effective date" />
+            <input type="date" className="form-input form-input-sm" value={transferEndDate} onChange={(e) => setTransferEndDate(e.target.value)} title="Optional end date" />
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={actionBusy || !fromClassId || !toClassId || !transferDate}
+              onClick={async () => {
+                setActionBusy(true);
+                try {
+                  await transferStudent(student.id, {
+                    from_class_id: fromClassId,
+                    to_class_id: toClassId,
+                    effective_date: transferDate,
+                    end_date: transferEndDate || undefined,
+                  });
+                  onSuccess?.(`Transferred ${student.name} effective ${transferDate}.`);
+                  onClose();
+                } finally {
+                  setActionBusy(false);
+                }
+              }}
+            >
+              Transfer
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto auto', gap: 6, alignItems: 'center' }}>
+            <select className="form-select form-select-sm" value={electiveClassId} onChange={(e) => setElectiveClassId(e.target.value)} aria-label="Elective class">
+              <option value="">Add elective class…</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>{subjects.find((s) => s.id === c.subject_id)?.code || c.id} — {subjects.find((s) => s.id === c.subject_id)?.name || 'Class'} (Sem {c.semester}-{c.division})</option>
+              ))}
+            </select>
+            <input type="date" className="form-input form-input-sm" value={electiveFrom} onChange={(e) => setElectiveFrom(e.target.value)} title="Effective from (optional)" />
+            <input type="date" className="form-input form-input-sm" value={electiveTo} onChange={(e) => setElectiveTo(e.target.value)} title="Effective to (optional)" />
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={actionBusy || !electiveClassId}
+              onClick={async () => {
+                setActionBusy(true);
+                try {
+                  await enrollElective(student.id, {
+                    class_id: electiveClassId,
+                    effective_from: electiveFrom || undefined,
+                    effective_to: electiveTo || undefined,
+                  });
+                  onSuccess?.(`Enrolled ${student.name} in elective.`);
+                  onClose();
+                } finally {
+                  setActionBusy(false);
+                }
+              }}
+            >
+              Add Elective
+            </button>
+          </div>
         </div>
 
         {/* Footer */}

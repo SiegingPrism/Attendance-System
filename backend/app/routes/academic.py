@@ -687,6 +687,19 @@ def upsert_lecture_override(body: LectureOverrideIn, actor: Actor = Depends(curr
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
         new_date = (body.new_date or body.original_date) if body.status == "RESCHEDULED" else None
+        if body.status == "RESCHEDULED" and new_date and new_date != body.original_date:
+            if _matches_weekday(cls.get("day_of_week"), date.fromisoformat(new_date)):
+                existing_ov = row(
+                    conn.execute(
+                        "SELECT status FROM lecture_overrides WHERE class_id = ? AND original_date = ?",
+                        (cls["id"], new_date),
+                    ).fetchone()
+                )
+                if not existing_ov:
+                    raise HTTPException(
+                        400,
+                        "That date already has a scheduled lecture for this class. Pick another date or cancel that lecture first.",
+                    )
         new_time = ((body.new_schedule_time or "").strip() or cls.get("schedule_time") or "") if body.status == "RESCHEDULED" else None
         new_room = ((body.new_room or "").strip() or cls.get("room") or "") if body.status == "RESCHEDULED" else None
         reason = (body.reason or "").strip() or None
