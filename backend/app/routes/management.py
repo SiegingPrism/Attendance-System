@@ -747,10 +747,10 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
         if not conn.execute("SELECT 1 FROM classes WHERE id = ?", (body.to_class_id,)).fetchone():
             raise HTTPException(404, "Destination class not found.")
         if body.end_date:
-            # Temporary transfer: pause source enrollment for [effective_date, end_date] so it resumes automatically afterward.
+            # Temporary transfer: record suspension window separately so multiple transfers never overwrite earlier ones.
             conn.execute(
-                "UPDATE enrollments SET suspended_from = ?, suspended_to = ? WHERE student_id = ? AND class_id = ?",
-                (body.effective_date, body.end_date, student_id, body.from_class_id),
+                "INSERT INTO enrollment_suspensions(id, student_id, class_id, suspended_from, suspended_to, created_at) VALUES (?,?,?,?,?,?)",
+                (new_id("susp"), student_id, body.from_class_id, body.effective_date, body.end_date, now_iso()),
             )
         else:
             conn.execute(
@@ -824,6 +824,7 @@ BACKUP_TABLES = (
     "substitutions",
     "academic_terms",
     "lecture_overrides",
+    "enrollment_suspensions",
     "settings",
 )
 

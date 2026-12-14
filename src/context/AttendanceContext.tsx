@@ -19,6 +19,7 @@ import {
   CorrectionRequest,
   Department,
   Enrollment,
+  EnrollmentSuspension,
   ExtraClassSchedule,
   Faculty,
   FacultySubstitution,
@@ -56,6 +57,7 @@ interface ServerState {
   students: Student[];
   classes: CollegeClass[];
   enrollments: Enrollment[];
+  enrollment_suspensions?: EnrollmentSuspension[];
   sessions: AttendanceSession[];
   records: AttendanceRecord[];
   correction_requests: CorrectionRequest[];
@@ -138,6 +140,7 @@ interface AttendanceContextType {
   students: Student[];
   classes: CollegeClass[];
   enrollments: Enrollment[];
+  enrollment_suspensions?: EnrollmentSuspension[];
   sessions: AttendanceSession[];
   activeSession: AttendanceSession | null;
   records: AttendanceRecord[];
@@ -1059,6 +1062,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     (classId: string, onDate?: string) => {
       const now = new Date();
       const targetDate = onDate || new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+      const suspensions = data?.enrollment_suspensions ?? [];
       const ids = new Set(
         enrollments
           .filter((e) => {
@@ -1068,13 +1072,24 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             if (e.suspended_from && e.suspended_to && e.suspended_from <= targetDate && e.suspended_to >= targetDate) {
               return false;
             }
+            if (
+              suspensions.some(
+                (s) =>
+                  s.student_id === e.student_id &&
+                  s.class_id === e.class_id &&
+                  s.suspended_from <= targetDate &&
+                  s.suspended_to >= targetDate
+              )
+            ) {
+              return false;
+            }
             return true;
           })
           .map((e) => e.student_id)
       );
       return students.filter((s) => ids.has(s.id));
     },
-    [enrollments, students]
+    [enrollments, students, data?.enrollment_suspensions]
   );
 
   const getSessionAttendanceMap = useCallback(

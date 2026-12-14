@@ -66,6 +66,7 @@ def get_state(actor: Actor = Depends(current_actor)):
             "students_raw": lambda c: all_rows(c, "SELECT * FROM students ORDER BY semester, division, roll_number"),
             "faces": lambda c: _faces(c, None),
             "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments"),
+            "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions"),
             "sessions": lambda c: [session_out(s) for s in all_rows(c, "SELECT * FROM sessions ORDER BY start_time DESC")],
             "records": lambda c: all_rows(c, "SELECT * FROM records"),
             "correction_requests": lambda c: all_rows(c, "SELECT * FROM correction_requests ORDER BY created_at DESC"),
@@ -87,6 +88,7 @@ def get_state(actor: Actor = Depends(current_actor)):
                 c, f"SELECT * FROM students WHERE id IN ({my_students}) ORDER BY semester, division, roll_number", fparams
             ),
             "enrollments": lambda c: all_rows(c, f"SELECT * FROM enrollments WHERE class_id IN ({my_classes})", fparams),
+            "enrollment_suspensions": lambda c: all_rows(c, f"SELECT * FROM enrollment_suspensions WHERE class_id IN ({my_classes})", fparams),
             "sessions": lambda c: [session_out(s) for s in all_rows(
                 c,
                 f"""SELECT * FROM sessions
@@ -122,6 +124,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         tasks.update({
             "faces": lambda c: _faces(c, [sid]),
             "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments WHERE student_id = ?", (sid,)),
+            "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions WHERE student_id = ?", (sid,)),
             "sessions": lambda c: [session_out(s) for s in all_rows(
                 c, f"SELECT * FROM sessions WHERE class_id IN ({my_classes}) ORDER BY start_time DESC", (sid,))],
             "records": lambda c: all_rows(c, "SELECT * FROM records WHERE student_id = ?", (sid,)),
@@ -164,6 +167,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "users": res["users"],
         "students": students,
         "enrollments": res["enrollments"],
+        "enrollment_suspensions": res.get("enrollment_suspensions", []),
         "sessions": res["sessions"],
         "records": res["records"],
         "correction_requests": res["correction_requests"],

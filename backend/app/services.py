@@ -75,12 +75,17 @@ def enroll_cohort_in_class(conn: sqlite3.Connection, cls: dict[str, Any]) -> int
 def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str, *, on_date: str | None = None) -> bool:
     check_date = on_date or now_iso()[:10]
     return conn.execute(
-        """SELECT 1 FROM enrollments
-           WHERE student_id = ? AND class_id = ?
-             AND (effective_from IS NULL OR effective_from <= ?)
-             AND (effective_to IS NULL OR effective_to >= ?)
-             AND NOT (suspended_from IS NOT NULL AND suspended_to IS NOT NULL AND suspended_from <= ? AND suspended_to >= ?)""",
-        (student_id, class_id, check_date, check_date, check_date, check_date),
+        """SELECT 1 FROM enrollments e
+           WHERE e.student_id = ? AND e.class_id = ?
+             AND (e.effective_from IS NULL OR e.effective_from <= ?)
+             AND (e.effective_to IS NULL OR e.effective_to >= ?)
+             AND NOT (e.suspended_from IS NOT NULL AND e.suspended_to IS NOT NULL AND e.suspended_from <= ? AND e.suspended_to >= ?)
+             AND NOT EXISTS (
+                 SELECT 1 FROM enrollment_suspensions es
+                 WHERE es.student_id = e.student_id AND es.class_id = e.class_id
+                   AND es.suspended_from <= ? AND es.suspended_to >= ?
+             )""",
+        (student_id, class_id, check_date, check_date, check_date, check_date, check_date, check_date),
     ).fetchone() is not None
 
 
@@ -89,12 +94,17 @@ def enrolled_student_ids(conn: sqlite3.Connection, class_id: str, *, on_date: st
     return [
         r[0]
         for r in conn.execute(
-            """SELECT student_id FROM enrollments
-               WHERE class_id = ?
-                 AND (effective_from IS NULL OR effective_from <= ?)
-                 AND (effective_to IS NULL OR effective_to >= ?)
-                 AND NOT (suspended_from IS NOT NULL AND suspended_to IS NOT NULL AND suspended_from <= ? AND suspended_to >= ?)""",
-            (class_id, check_date, check_date, check_date, check_date),
+            """SELECT e.student_id FROM enrollments e
+               WHERE e.class_id = ?
+                 AND (e.effective_from IS NULL OR e.effective_from <= ?)
+                 AND (e.effective_to IS NULL OR e.effective_to >= ?)
+                 AND NOT (e.suspended_from IS NOT NULL AND e.suspended_to IS NOT NULL AND e.suspended_from <= ? AND e.suspended_to >= ?)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM enrollment_suspensions es
+                     WHERE es.student_id = e.student_id AND es.class_id = e.class_id
+                       AND es.suspended_from <= ? AND es.suspended_to >= ?
+                 )""",
+            (class_id, check_date, check_date, check_date, check_date, check_date, check_date),
         )
     ]
 

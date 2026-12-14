@@ -148,6 +148,15 @@ export interface Enrollment {
   suspended_to?: string | null;
 }
 
+export interface EnrollmentSuspension {
+  id: string;
+  student_id: string;
+  class_id: string;
+  suspended_from: string;
+  suspended_to: string;
+  created_at: string;
+}
+
 export interface AttendanceSession {
   id: string;
   class_id: string;

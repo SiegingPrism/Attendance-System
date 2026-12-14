@@ -200,7 +200,7 @@ def qr_check_in(body: QRCheckIn, actor: Actor = Depends(current_actor)):
             raise HTTPException(409, "This attendance session has already ended.")
         if not verify_qr_token(session_id, token):
             raise HTTPException(400, "This QR code has expired. Scan the code currently on the screen.")
-        if not is_enrolled(conn, student["id"], sess["class_id"]):
+        if not is_enrolled(conn, student["id"], sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "You are not enrolled in this class.")
         if sess["require_location"]:
             if body.latitude is None or body.longitude is None:
@@ -267,7 +267,7 @@ def face_mark(session_id: str, body: FaceMarkIn, actor: Actor = Depends(current_
         sess = _owned_session(conn, actor, session_id)
         if sess["status"] != "ACTIVE":
             raise HTTPException(409, "Session is closed.")
-        if not is_enrolled(conn, body.student_id, sess["class_id"]):
+        if not is_enrolled(conn, body.student_id, sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "Student is not enrolled in this class.")
         gallery = facelib.load_class_gallery(conn, sess["class_id"])
         ok, why, distance = facelib.verify_student(gallery, probes, body.student_id)
@@ -349,7 +349,7 @@ def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction() as conn:
         sess = _owned_session(conn, actor, body.session_id)
-        if not is_enrolled(conn, body.student_id, sess["class_id"]):
+        if not is_enrolled(conn, body.student_id, sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "Student is not enrolled in this class.")
         prev = row(conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], body.student_id)).fetchone())
         rec = upsert_record(conn, sess, body.student_id, body.status, "MANUAL", actor.user["id"])

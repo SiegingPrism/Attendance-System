@@ -297,6 +297,15 @@ CREATE TABLE IF NOT EXISTS lecture_overrides (
     created_at TEXT NOT NULL,
     UNIQUE (class_id, original_date)
 );
+
+CREATE TABLE IF NOT EXISTS enrollment_suspensions (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    suspended_from TEXT NOT NULL,
+    suspended_to TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 

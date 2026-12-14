@@ -41,7 +41,7 @@ def submit_correction(body: CorrectionIn, actor: Actor = Depends(current_actor))
     stu = actor.student
     with transaction() as conn:
         sess = get_session(conn, body.session_id)
-        if not sess or not is_enrolled(conn, stu["id"], sess["class_id"]):
+        if not sess or not is_enrolled(conn, stu["id"], sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(404, "Lecture not found.")
         rec = row(conn.execute(
             "SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], stu["id"])

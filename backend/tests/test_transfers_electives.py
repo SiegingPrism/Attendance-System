@@ -124,4 +124,87 @@ def test_temporary_transfer_and_elective_effective_dates(server):
             "UPDATE enrollments SET effective_to = NULL, suspended_from = NULL, suspended_to = NULL WHERE student_id = ? AND class_id = ?",
             (stu_id, from_cls["id"]),
         )
+        conn.execute("DELETE FROM enrollment_suspensions WHERE student_id = ? AND class_id = ?", (stu_id, from_cls["id"]))
         conn.execute("DELETE FROM enrollments WHERE student_id = ? AND class_id IN (?, ?)", (stu_id, to_cls["id"], elec_cls["id"]))
+
+
+def test_historical_manual_correction_and_multiple_temp_transfers(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    student = login(server, "EN202401", "password123", "STUDENT")
+    st = admin.get("/api/state").json()
+    stu_id = student.get("/api/state").json()["me"]["student_id"]
+    enrolled_ids = {e["class_id"] for e in st["enrollments"] if e["student_id"] == stu_id}
+    from_cls = next(c for c in st["classes"] if c["id"] in enrolled_ids)
+    others = [c for c in st["classes"] if c["id"] not in enrolled_ids]
+    to_cls1 = others[0]
+    to_cls2 = others[1] if len(others) > 1 else others[0]
+
+    today = date.today()
+    past_day = (today - timedelta(days=10)).isoformat()
+    t1_start = (today - timedelta(days=5)).isoformat()
+    t1_end = (today - timedelta(days=2)).isoformat()
+    t2_start = (today + timedelta(days=2)).isoformat()
+    t2_end = (today + timedelta(days=6)).isoformat()
+
+    # Create a historical ABSENT session on past_day before any transfer
+    hist_sess_id = new_id("sess")
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO sessions(id, class_id, faculty_id, start_time, end_time, status, mode) VALUES (?,?,?,?,?,?,?)",
+            (hist_sess_id, from_cls["id"], from_cls["faculty_id"], f"{past_day}T09:00:00", f"{past_day}T10:00:00", "CLOSED", "MANUAL"),
+        )
+        conn.execute(
+            "INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method) VALUES (?,?,?,?,?,?,?)",
+            (new_id("rec"), hist_sess_id, stu_id, from_cls["id"], "ABSENT", f"{past_day}T10:00:00", "MANUAL"),
+        )
+
+    # Permanent transfer effective today: student is no longer in from_cls today
+    assert admin.post(
+        f"/api/students/{stu_id}/transfer",
+        json={"from_class_id": from_cls["id"], "to_class_id": to_cls1["id"], "effective_date": today.isoformat()},
+    ).status_code == 200
+
+    # Student can still request correction for past_day session, and admin/faculty can manually mark it
+    corr = student.post("/api/corrections", json={"session_id": hist_sess_id, "reason": "Present before transfer"})
+    assert corr.status_code == 200, corr.text
+    man = admin.put(
+        "/api/records",
+        json={"session_id": hist_sess_id, "student_id": stu_id, "status": "PRESENT"},
+    )
+    assert man.status_code == 200, man.text
+
+    # Restore source enrollment, then schedule TWO separate temporary transfers from from_cls
+    with transaction() as conn:
+        conn.execute("UPDATE enrollments SET effective_to = NULL WHERE student_id = ? AND class_id = ?", (stu_id, from_cls["id"]))
+        conn.execute("DELETE FROM enrollments WHERE student_id = ? AND class_id = ?", (stu_id, to_cls1["id"]))
+
+    assert admin.post(
+        f"/api/students/{stu_id}/transfer",
+        json={"from_class_id": from_cls["id"], "to_class_id": to_cls1["id"], "effective_date": t1_start, "end_date": t1_end},
+    ).status_code == 200
+    assert admin.post(
+        f"/api/students/{stu_id}/transfer",
+        json={"from_class_id": from_cls["id"], "to_class_id": to_cls2["id"], "effective_date": t2_start, "end_date": t2_end},
+    ).status_code == 200
+
+    # Late offline roll call during the FIRST transfer window still sees stu_id suspended from from_cls
+    late_rc = admin.post(
+        "/api/roll-call",
+        json={
+            "class_id": from_cls["id"],
+            "date": t1_start,
+            "topic": "Late sync during first transfer",
+            "roster": [{"student_id": stu_id, "status": "PRESENT"}],
+            "request_id": f"late-t1-{new_id('r')}",
+        },
+    )
+    assert late_rc.status_code == 200
+    assert late_rc.json()["recorded_count"] == 0
+
+    # Cleanup
+    with transaction() as conn:
+        conn.execute("DELETE FROM correction_requests WHERE id = ?", (corr.json()["id"],))
+        conn.execute("DELETE FROM records WHERE session_id IN (?, ?)", (hist_sess_id, late_rc.json()["session_id"]))
+        conn.execute("DELETE FROM sessions WHERE id IN (?, ?)", (hist_sess_id, late_rc.json()["session_id"]))
+        conn.execute("DELETE FROM enrollment_suspensions WHERE student_id = ? AND class_id = ?", (stu_id, from_cls["id"]))
+        conn.execute("DELETE FROM enrollments WHERE student_id = ? AND class_id IN (?, ?)", (stu_id, to_cls1["id"], to_cls2["id"]))
