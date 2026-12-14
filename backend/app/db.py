@@ -151,7 +151,9 @@ CREATE TABLE IF NOT EXISTS correction_requests (
     status TEXT NOT NULL DEFAULT 'PENDING',
     faculty_comment TEXT,
     reviewed_by TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    original_status TEXT,
+    audit_log_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS leave_applications (
@@ -488,6 +490,7 @@ _ADDED_COLUMNS = {
     "notifications": {"claimed_at": "TEXT"},
     "subjects": {"syllabus": "TEXT"},
     "sessions": {"term_id": "TEXT"},
+    "correction_requests": {"original_status": "TEXT", "audit_log_id": "TEXT"},
 }
 
 

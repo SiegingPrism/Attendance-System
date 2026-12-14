@@ -18,6 +18,7 @@ import { FaceEnrollmentModal } from './FaceEnrollmentModal';
 import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
 import { estimateUpcomingLectures, filterRecordsByTerm } from '../../utils/attendanceCalc';
+import { exportStudentTimetableICS } from '../../utils/exportUtils';
 
 export const StudentDashboard: React.FC = () => {
   const {
@@ -35,6 +36,7 @@ export const StudentDashboard: React.FC = () => {
     activeTerm,
     extraClasses,
     lectureOverrides,
+    correctionRequests,
     notifications,
     createParentLink,
     getStudentEnrolledClassIds,
@@ -553,18 +555,35 @@ export const StudentDashboard: React.FC = () => {
                 Semester {currentStudent.semester} · Division {currentStudent.division} · Room schedules
               </div>
             </div>
-            <span
-              style={{
-                fontSize: '0.6875rem',
-                fontWeight: 600,
-                color: 'var(--gray-500)',
-                background: 'var(--gray-100)',
-                padding: '0.2rem 0.5rem',
-                borderRadius: 'var(--r-sm)',
-              }}
-            >
-              {classes.length} Lectures Total
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() =>
+                  exportStudentTimetableICS({
+                    classes: myEnrolledClasses,
+                    subjects,
+                    lectureOverrides,
+                    extraClasses,
+                  })
+                }
+                title="Download upcoming timetable & schedule changes as .ics"
+              >
+                <Calendar size={12} /> Export .ics
+              </button>
+              <span
+                style={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  color: 'var(--gray-500)',
+                  background: 'var(--gray-100)',
+                  padding: '0.2rem 0.5rem',
+                  borderRadius: 'var(--r-sm)',
+                }}
+              >
+                {classes.length} Lectures Total
+              </span>
+            </div>
           </div>
 
           <div
@@ -763,6 +782,69 @@ export const StudentDashboard: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* ══════════════════════════════════════════
+          CORRECTION REQUESTS (DISPUTE TRACKER)
+      ══════════════════════════════════════════ */}
+      {correctionRequests.length > 0 && (
+        <div className="section" style={{ marginBottom: '1.25rem' }}>
+          <div className="section-head" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div>
+              <div className="section-title">
+                <HelpCircle size={16} color="var(--blue-600)" /> My Correction Requests
+              </div>
+              <div className="section-subtitle">
+                Track pending, approved, and declined attendance disputes along with faculty responses
+              </div>
+            </div>
+            <span className="badge badge-info">{correctionRequests.length} request{correctionRequests.length === 1 ? '' : 's'}</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {correctionRequests.map((req) => (
+              <div
+                key={req.id}
+                style={{
+                  padding: '0.75rem 0.875rem',
+                  borderRadius: 'var(--r-md)',
+                  border: '1px solid var(--gray-200)',
+                  background: 'var(--gray-50)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '0.875rem', color: 'var(--gray-900)' }}>{req.subject_name}</strong>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--gray-500)' }}>{req.date}</span>
+                    {req.original_status && (
+                      <span className="badge badge-danger" style={{ fontSize: '0.65rem' }}>Original: {req.original_status}</span>
+                    )}
+                    {req.audit_log_id && (
+                      <span style={{ fontSize: '0.68rem', color: 'var(--gray-400)', fontFamily: 'monospace' }}>
+                        Audit: {req.audit_log_id}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '0.8125rem', color: 'var(--gray-600)' }}>
+                    Reason: &ldquo;{req.reason}&rdquo;
+                  </div>
+                  {req.faculty_comment && (
+                    <div style={{ fontSize: '0.78rem', color: 'var(--gray-700)', fontWeight: 500 }}>
+                      Faculty response: {req.faculty_comment}
+                    </div>
+                  )}
+                </div>
+                <span className={`badge ${req.status === 'APPROVED' ? 'badge-success' : req.status === 'REJECTED' ? 'badge-danger' : 'badge-warning'}`}>
+                  {req.status === 'APPROVED' ? 'Approved' : req.status === 'REJECTED' ? 'Declined' : 'Pending'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════════
           SECTION 3 — SUBJECT-WISE ATTENDANCE

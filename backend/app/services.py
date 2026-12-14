@@ -467,14 +467,15 @@ def log_audit(
     old_status: str | None = None,
     new_status: str | None = None,
     reason: str | None = None,
-) -> None:
+) -> str:
     user = getattr(actor, "user", None) or {}
+    audit_id = new_id("aud")
     conn.execute(
         """INSERT INTO audit_logs
            (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
-            new_id("aud"),
+            audit_id,
             user.get("id", "system"),
             user.get("name", "System"),
             user.get("role", "SYSTEM"),
@@ -488,6 +489,7 @@ def log_audit(
             now_iso(),
         ),
     )
+    return audit_id
 
 
 def all_rows(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> list[dict[str, Any]]:

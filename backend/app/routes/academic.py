@@ -59,10 +59,14 @@ def submit_correction(body: CorrectionIn, actor: Actor = Depends(current_actor))
             "subject_name": subject_name_for_class(conn, sess["class_id"]), "date": sess["start_time"][:10],
             "reason": body.reason.strip(), "status": "PENDING", "faculty_comment": None, "reviewed_by": None,
             "created_at": now_iso(),
+            "original_status": rec["status"] if rec else "ABSENT",
+            "audit_log_id": None,
         }
         conn.execute(
-            """INSERT INTO correction_requests VALUES (:id, :student_id, :student_name, :roll_number, :session_id,
-               :class_id, :subject_name, :date, :reason, :status, :faculty_comment, :reviewed_by, :created_at)""",
+            """INSERT INTO correction_requests
+               (id, student_id, student_name, roll_number, session_id, class_id, subject_name, date, reason, status, faculty_comment, reviewed_by, created_at, original_status, audit_log_id)
+               VALUES (:id, :student_id, :student_name, :roll_number, :session_id,
+               :class_id, :subject_name, :date, :reason, :status, :faculty_comment, :reviewed_by, :created_at, :original_status, :audit_log_id)""",
             req,
         )
     return req
@@ -80,10 +84,7 @@ def review_correction(request_id: str, body: ReviewIn, actor: Actor = Depends(cu
         require_class_access(conn, actor, req["class_id"], on_date=corr_date)
         if req["status"] != "PENDING":
             raise HTTPException(409, "This request was already reviewed.")
-        conn.execute(
-            "UPDATE correction_requests SET status = ?, faculty_comment = ?, reviewed_by = ? WHERE id = ?",
-            (body.status, (body.comment or "").strip() or None, actor.user["id"], request_id),
-        )
+        audit_id: str | None = None
         if body.status == "APPROVED":
             sess = get_session(conn, req["session_id"]) if req["session_id"] else None
             if not sess:
@@ -97,19 +98,24 @@ def review_correction(request_id: str, body: ReviewIn, actor: Actor = Depends(cu
             if sess:
                 prev = row(conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], req["student_id"])).fetchone())
                 upsert_record(conn, sess, req["student_id"], "PRESENT", "MANUAL", actor.user["id"])
-                log_audit(
+                audit_id = log_audit(
                     conn, actor, "CORRECTION_APPROVED",
                     student_id=req["student_id"], session_id=sess["id"], class_id=req["class_id"],
-                    old_status=prev["status"] if prev else None, new_status="PRESENT",
+                    old_status=prev["status"] if prev else req.get("original_status"), new_status="PRESENT",
                     reason=(body.comment or "").strip() or req["reason"],
                 )
         else:
-            log_audit(
+            audit_id = log_audit(
                 conn, actor, "CORRECTION_REJECTED",
                 student_id=req["student_id"], session_id=req["session_id"], class_id=req["class_id"],
+                old_status=req.get("original_status"),
                 reason=(body.comment or "").strip() or None,
             )
-    return {"ok": True}
+        conn.execute(
+            "UPDATE correction_requests SET status = ?, faculty_comment = ?, reviewed_by = ?, audit_log_id = ? WHERE id = ?",
+            (body.status, (body.comment or "").strip() or None, actor.user["id"], audit_id, request_id),
+        )
+    return {"ok": True, "audit_log_id": audit_id}
 
 
 # ── Leave applications ───────────────────────────────────────────────────────

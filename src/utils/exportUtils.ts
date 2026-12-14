@@ -1,5 +1,6 @@
-import { Student, AttendanceRecord } from '../types';
+import { Student, AttendanceRecord, CollegeClass, ExtraClassSchedule, LectureOverride, Subject } from '../types';
 import { localDateString } from './date';
+import { matchesDayOfWeek, parseStartMinutes } from './scheduleUtils';
 
 /**
  * Export generic data array to CSV file and trigger download in browser
@@ -97,4 +98,94 @@ export function exportClassMatrixCSV(
   });
 
   exportToCSV(`${courseCode}_${courseName}_Attendance_Matrix`, headers, rows);
+}
+
+function fmtIcsDate(dayIso: string, minutes: number): string {
+  const clean = dayIso.replace(/-/g, '');
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${clean}T${String(h).padStart(2, '0')}${String(m).padStart(2, '0')}00`;
+}
+
+export function exportStudentTimetableICS(params: {
+  classes: CollegeClass[];
+  subjects: Subject[];
+  lectureOverrides: LectureOverride[];
+  extraClasses: ExtraClassSchedule[];
+  daysAhead?: number;
+}) {
+  const { classes, subjects, lectureOverrides, extraClasses, daysAhead = 28 } = params;
+  const subById = new Map(subjects.map((s) => [s.id, s] as const));
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//AttendPulse//Student Timetable//EN',
+  ];
+
+  const today = new Date();
+  const seen = new Set<string>();
+  const addEvent = (uid: string, dayIso: string, timeStr: string, room: string, summary: string, desc: string) => {
+    const startMin = parseStartMinutes(timeStr);
+    const sMin = startMin < 24 * 60 ? startMin : 9 * 60;
+    const eMin = Math.min(23 * 60 + 59, sMin + 60);
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${uid}@attendpulse`,
+      `DTSTART:${fmtIcsDate(dayIso, sMin)}`,
+      `DTEND:${fmtIcsDate(dayIso, eMin)}`,
+      `SUMMARY:${summary.replace(/[\r\n]/g, ' ')}`,
+      `LOCATION:${(room || 'Campus').replace(/[\r\n]/g, ' ')}`,
+      `DESCRIPTION:${desc.replace(/[\r\n]/g, ' ')}`,
+      'END:VEVENT',
+    );
+  };
+
+  for (let i = 0; i < daysAhead; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const dayIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    for (const cls of classes) {
+      const sub = subById.get(cls.subject_id);
+      const label = `${sub?.code || 'CLASS'} ${sub?.name || 'Lecture'}`;
+      const movedHere = lectureOverrides.find(
+        (o) => o.class_id === cls.id && o.status === 'RESCHEDULED' && o.new_date === dayIso,
+      );
+      if (movedHere && !seen.has(`${cls.id}:${dayIso}`)) {
+        seen.add(`${cls.id}:${dayIso}`);
+        addEvent(
+          `ov-${movedHere.id}`,
+          dayIso,
+          movedHere.new_schedule_time || cls.schedule_time,
+          movedHere.new_room || cls.room,
+          `${label} (Rescheduled)`,
+          `Rescheduled from ${movedHere.original_date} ${movedHere.original_schedule_time || ''}${movedHere.reason ? ` - ${movedHere.reason}` : ''}`,
+        );
+        continue;
+      }
+      if (!matchesDayOfWeek(cls.day_of_week, d)) continue;
+      const origOv = lectureOverrides.find((o) => o.class_id === cls.id && o.original_date === dayIso);
+      if (origOv) continue;
+      if (seen.has(`${cls.id}:${dayIso}`)) continue;
+      seen.add(`${cls.id}:${dayIso}`);
+      addEvent(`cls-${cls.id}-${dayIso}`, dayIso, cls.schedule_time, cls.room, label, `Semester ${cls.semester} Div ${cls.division}`);
+    }
+  }
+
+  for (const ex of extraClasses) {
+    if (ex.is_conducted) continue;
+    const cls = classes.find((c) => c.id === ex.class_id);
+    if (!cls) continue;
+    const sub = subById.get(cls.subject_id);
+    addEvent(`ex-${ex.id}`, ex.date, `${ex.start_time} - ${ex.end_time}`, ex.room, `${sub?.code || 'EXTRA'} ${ex.topic}`, ex.reason || 'Extra class');
+  }
+
+  lines.push('END:VCALENDAR');
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `AttendPulse_Timetable_${localDateString(today)}.ics`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

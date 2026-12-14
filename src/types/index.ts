@@ -215,6 +215,8 @@ export interface CorrectionRequest {
   reason: string;
   status: RequestStatus;
   faculty_comment?: string | null;
+  original_status?: AttendanceStatus | null;
+  audit_log_id?: string | null;
   created_at: string;
 }
 

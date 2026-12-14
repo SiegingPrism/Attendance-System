@@ -10,7 +10,7 @@ interface PromoteStudentsModalProps {
 }
 
 export const PromoteStudentsModal: React.FC<PromoteStudentsModalProps> = ({ isOpen, onClose, onSuccess }) => {
-  const { students, departments, promoteStudents } = useAttendance();
+  const { students, departments, classes, subjects, promoteStudents } = useAttendance();
   const [fromSemester, setFromSemester] = useState<string>('3');
   const [fromDepartment, setFromDepartment] = useState<string>('ALL');
   const [targetSemester, setTargetSemester] = useState<number>(4);
@@ -27,6 +27,29 @@ export const PromoteStudentsModal: React.FC<PromoteStudentsModalProps> = ({ isOp
     if (fromDepartment !== 'ALL' && s.department_id !== fromDepartment) return false;
     return true;
   });
+
+  // Preview target cohort -> classes mapping before applying
+  const previewCohorts = Array.from(
+    matchingStudents.reduce((acc, stu) => {
+      const div = (targetDivision.trim() || stu.division).toUpperCase();
+      const entry = acc.get(div) ?? { division: div, count: 0 };
+      entry.count += 1;
+      acc.set(div, entry);
+      return acc;
+    }, new Map<string, { division: string; count: number }>()).values(),
+  ).map((g) => {
+    const targetClasses = classes.filter(
+      (c) => c.semester === targetSemester && c.division.toUpperCase() === g.division,
+    );
+    return {
+      ...g,
+      targetClasses: targetClasses.map((c) => {
+        const sub = subjects.find((s) => s.id === c.subject_id);
+        return sub ? `${sub.code} (${sub.name})` : c.id;
+      }),
+    };
+  });
+  const hasMissingCohortClasses = previewCohorts.some((g) => g.targetClasses.length === 0);
 
   const close = () => {
     if (submitting) return;
@@ -144,8 +167,20 @@ export const PromoteStudentsModal: React.FC<PromoteStudentsModalProps> = ({ isOp
                   Replace old semester class enrollments with Semester {targetSemester} classes
                 </label>
 
-                <div className="alert alert-info" style={{ fontSize: '0.8125rem' }}>
-                  <span><strong>{matchingStudents.length}</strong> student(s) in Semester {fromSemester} will be promoted.</span>
+                <div className="alert alert-info" style={{ fontSize: '0.8125rem', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                  <span><strong>{matchingStudents.length}</strong> student(s) in Semester {fromSemester} will be promoted to Semester {targetSemester}.</span>
+                  {previewCohorts.length > 0 && (
+                    <div style={{ width: '100%', fontSize: '0.75rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {previewCohorts.map((g) => (
+                        <div key={g.division} style={{ color: g.targetClasses.length === 0 ? 'var(--red-600)' : 'inherit' }}>
+                          <strong>Div {g.division} ({g.count} student{g.count === 1 ? '' : 's'}):</strong>{' '}
+                          {g.targetClasses.length > 0
+                            ? `${g.targetClasses.length} class(es) — ${g.targetClasses.join(', ')}`
+                            : `No classes exist for Sem ${targetSemester} Div ${g.division} (create classes first).`}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {error && (
@@ -163,7 +198,7 @@ export const PromoteStudentsModal: React.FC<PromoteStudentsModalProps> = ({ isOp
               {result ? 'Done' : 'Cancel'}
             </button>
             {!result && (
-              <button type="submit" className="btn btn-primary" disabled={matchingStudents.length === 0 || submitting}>
+              <button type="submit" className="btn btn-primary" disabled={matchingStudents.length === 0 || hasMissingCohortClasses || submitting}>
                 {submitting ? 'Promoting…' : `Promote ${matchingStudents.length} Student(s)`}
               </button>
             )}

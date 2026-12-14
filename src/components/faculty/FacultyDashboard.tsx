@@ -62,6 +62,8 @@ export const FacultyDashboard: React.FC = () => {
   const [overrideNewRoom, setOverrideNewRoom] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideBusy, setOverrideBusy] = useState(false);
+  const [disputeFilter, setDisputeFilter] = useState<'UNRESOLVED' | 'ALL'>('UNRESOLVED');
+  const [disputeComments, setDisputeComments] = useState<Record<string, string>>({});
 
   if (!currentFaculty) return <div className="empty-state"><p>No faculty profile found.</p></div>;
 
@@ -1005,21 +1007,36 @@ export const FacultyDashboard: React.FC = () => {
                 {pendingRequests.length > 0 && (
                   <span className="badge badge-warning">{pendingRequests.length} pending</span>
                 )}
-                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--gray-500)', background: 'var(--gray-100)', padding: '0.15rem 0.5rem', borderRadius: 'var(--r-sm)' }}>
-                  {sortedCorrectionRequests.length} Requests
-                </span>
+                <div style={{ display: 'flex', background: 'var(--gray-100)', padding: 2, borderRadius: 'var(--r-sm)', border: '1px solid var(--gray-200)' }}>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${disputeFilter === 'UNRESOLVED' ? 'btn-primary' : 'btn-ghost'}`}
+                    style={{ fontSize: '0.6875rem', padding: '0.15rem 0.45rem' }}
+                    onClick={() => setDisputeFilter('UNRESOLVED')}
+                  >
+                    Unresolved ({pendingRequests.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${disputeFilter === 'ALL' ? 'btn-primary' : 'btn-ghost'}`}
+                    style={{ fontSize: '0.6875rem', padding: '0.15rem 0.45rem' }}
+                    onClick={() => setDisputeFilter('ALL')}
+                  >
+                    All ({sortedCorrectionRequests.length})
+                  </button>
+                </div>
               </div>
             </div>
 
-            {sortedCorrectionRequests.length === 0 ? (
+            {(disputeFilter === 'UNRESOLVED' ? pendingRequests : sortedCorrectionRequests).length === 0 ? (
               <div style={{ padding: '1.25rem 0', textAlign: 'center', color: 'var(--gray-300)', fontSize: '0.875rem' }}>
-                No requests received yet.
+                {disputeFilter === 'UNRESOLVED' ? 'No unresolved correction requests.' : 'No requests received yet.'}
               </div>
             ) : (
               <div
                 className="custom-scrollbar"
                 style={{
-                  maxHeight: 285,
+                  maxHeight: 320,
                   overflowY: 'auto',
                   display: 'flex',
                   flexDirection: 'column',
@@ -1027,7 +1044,14 @@ export const FacultyDashboard: React.FC = () => {
                   paddingRight: '0.35rem',
                 }}
               >
-                {sortedCorrectionRequests.map((req) => (
+                {(disputeFilter === 'UNRESOLVED' ? pendingRequests : sortedCorrectionRequests).map((req) => {
+                  const sess = req.session_id ? sessionStart.get(req.session_id) : undefined;
+                  const origRecord = req.session_id
+                    ? records.find((r) => r.session_id === req.session_id && r.student_id === req.student_id)
+                    : undefined;
+                  const origMark = req.original_status || origRecord?.status || 'ABSENT';
+                  const commentDraft = disputeComments[req.id] ?? '';
+                  return (
                   <div
                     key={req.id}
                     style={{
@@ -1042,12 +1066,20 @@ export const FacultyDashboard: React.FC = () => {
                       flexShrink: 0,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--gray-900)' }}>{req.student_name}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--gray-900)' }}>
+                        {req.student_name} <span style={{ fontWeight: 500, fontSize: '0.75rem', color: 'var(--gray-500)' }}>({req.roll_number})</span>
+                      </span>
                       <Badge status={req.status} />
                     </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--gray-400)' }}>
-                      {req.subject_name} · {req.date}
+                    <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span>{req.subject_name} · {req.date}{sess?.topic ? ` · ${sess.topic}` : ''}</span>
+                      <span className="badge badge-danger" style={{ fontSize: '0.65rem' }}>Original: {origMark}</span>
+                      {req.audit_log_id && (
+                        <span style={{ fontSize: '0.68rem', color: 'var(--gray-400)', fontFamily: 'monospace' }}>
+                          Audit: {req.audit_log_id}
+                        </span>
+                      )}
                     </div>
                     <p
                       style={{
@@ -1057,26 +1089,36 @@ export const FacultyDashboard: React.FC = () => {
                         lineHeight: 1.35,
                       }}
                     >
-                      "{req.reason}"
+                      &ldquo;{req.reason}&rdquo;
                     </p>
 
                     {req.status === 'PENDING' && (
-                      <div style={{ display: 'flex', gap: '0.375rem', marginTop: '0.25rem' }}>
-                        <button
-                          className="btn btn-success btn-sm"
-                          style={{ flex: 1, padding: '0.3rem 0.5rem', fontSize: '0.75rem' }}
-                          onClick={() => reviewCorrectionRequest(req.id, 'APPROVED', 'Approved by faculty.')}
-                        >
-                          <CheckCircle size={12} /> Approve
-                        </button>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          style={{ flex: 1, color: 'var(--red-600)', padding: '0.3rem 0.5rem', fontSize: '0.75rem' }}
-                          onClick={() => reviewCorrectionRequest(req.id, 'REJECTED', 'Insufficient proof.')}
-                        >
-                          <XIcon size={12} /> Reject
-                        </button>
-                      </div>
+                      <>
+                        <input
+                          type="text"
+                          className="form-input form-input-sm"
+                          placeholder="Optional faculty response…"
+                          value={commentDraft}
+                          onChange={(e) => setDisputeComments((prev) => ({ ...prev, [req.id]: e.target.value }))}
+                          style={{ marginTop: 2 }}
+                        />
+                        <div style={{ display: 'flex', gap: '0.375rem', marginTop: '0.15rem' }}>
+                          <button
+                            className="btn btn-success btn-sm"
+                            style={{ flex: 1, padding: '0.3rem 0.5rem', fontSize: '0.75rem' }}
+                            onClick={() => reviewCorrectionRequest(req.id, 'APPROVED', commentDraft.trim() || 'Approved by faculty.')}
+                          >
+                            <CheckCircle size={12} /> Approve
+                          </button>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            style={{ flex: 1, color: 'var(--red-600)', padding: '0.3rem 0.5rem', fontSize: '0.75rem' }}
+                            onClick={() => reviewCorrectionRequest(req.id, 'REJECTED', commentDraft.trim() || 'Declined by faculty.')}
+                          >
+                            <XIcon size={12} /> Decline
+                          </button>
+                        </div>
+                      </>
                     )}
                     {req.faculty_comment && (
                       <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', marginTop: '0.25rem', paddingTop: '0.25rem', borderTop: '1px solid var(--gray-200)' }}>
@@ -1084,7 +1126,8 @@ export const FacultyDashboard: React.FC = () => {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
