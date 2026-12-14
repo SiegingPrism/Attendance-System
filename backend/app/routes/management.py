@@ -623,6 +623,7 @@ BACKUP_TABLES = (
     "announcements",
     "substitutions",
     "academic_terms",
+    "lecture_overrides",
     "settings",
 )
 

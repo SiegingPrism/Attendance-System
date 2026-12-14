@@ -529,6 +529,11 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
                 (win_start, win_end),
             ).fetchall()
         }
+        override_rows = all_rows(
+            conn,
+            "SELECT * FROM lecture_overrides WHERE (original_date BETWEEN ? AND ?) OR (status = 'RESCHEDULED' AND new_date BETWEEN ? AND ?)",
+            (win_start, win_end, win_start, win_end),
+        )
         sess_rows = all_rows(
             conn,
             "SELECT class_id, substr(start_time, 1, 10) AS day, status FROM sessions WHERE substr(start_time, 1, 10) BETWEEN ? AND ?",
@@ -554,7 +559,15 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
         elif sr["status"] == "ACTIVE":
             active_keys.add(key)
 
+    overridden_orig = {(o["class_id"], o["original_date"]) for o in override_rows}
+    rescheduled_by_date: dict[str, list[dict]] = {}
+    for o in override_rows:
+        if o["status"] == "RESCHEDULED" and o.get("new_date"):
+            rescheduled_by_date.setdefault(o["new_date"], []).append(o)
+
+    classes_by_id = {c["id"]: c for c in classes_rows}
     items: list[dict] = []
+    seen_keys: set[tuple[str, str]] = set()
     start_d = date.fromisoformat(win_start)
     end_d = date.fromisoformat(win_end)
     cur = end_d
@@ -563,12 +576,42 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
         if any(h["start_date"] <= d_str <= h["end_date"] for h in holidays):
             cur -= timedelta(days=1)
             continue
+        # Rescheduled lectures landing on d_str
+        for ov in rescheduled_by_date.get(d_str, []):
+            cls = classes_by_id.get(ov["class_id"])
+            if not cls:
+                continue
+            key = (cls["id"], d_str)
+            if key in cancelled or key in closed_keys or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            sub_fid = subs_map.get(key)
+            assigned_fid = sub_fid or cls.get("faculty_id") or ""
+            fac = faculty_by_id.get(assigned_fid)
+            subj = subjects_by_id.get(cls.get("subject_id") or "")
+            items.append({
+                "class_id": cls["id"],
+                "date": d_str,
+                "subject_name": subj["name"] if subj else "Subject",
+                "subject_code": subj["code"] if subj else "—",
+                "semester": cls["semester"],
+                "division": cls["division"],
+                "schedule_time": ov.get("new_schedule_time") or cls.get("schedule_time") or "",
+                "room": ov.get("new_room") or cls.get("room") or "",
+                "faculty_id": assigned_fid,
+                "faculty_name": fac["name"] if fac else "Unassigned",
+                "faculty_email": fac["email"] if fac else "",
+                "is_substitute": sub_fid is not None,
+                "status": "UNCLOSED" if key in active_keys else "UNRECORDED",
+            })
+
         for cls in classes_rows:
             if not _matches_weekday(cls.get("day_of_week"), cur):
                 continue
             key = (cls["id"], d_str)
-            if key in cancelled or key in closed_keys:
+            if key in cancelled or key in overridden_orig or key in closed_keys or key in seen_keys:
                 continue
+            seen_keys.add(key)
             sub_fid = subs_map.get(key)
             assigned_fid = sub_fid or cls.get("faculty_id") or ""
             fac = faculty_by_id.get(assigned_fid)
@@ -598,17 +641,103 @@ def cancel_missed_lecture(body: CancelLectureIn, actor: Actor = Depends(current_
     require_roles(actor, "ADMIN")
     ts = now_iso()
     with transaction() as conn:
-        cls = row(conn.execute("SELECT id FROM classes WHERE id = ?", (body.class_id,)).fetchone())
+        cls = row(conn.execute("SELECT id, schedule_time, room FROM classes WHERE id = ?", (body.class_id,)).fetchone())
         if not cls:
             raise HTTPException(404, "Class not found.")
+        reason = (body.reason or "").strip() or "Cancelled by admin"
         cid = new_id("canc")
         conn.execute(
             """INSERT INTO cancelled_lectures(id, class_id, date, reason, cancelled_by, created_at)
                VALUES (?,?,?,?,?,?)
                ON CONFLICT(class_id, date) DO UPDATE SET reason = excluded.reason, cancelled_by = excluded.cancelled_by""",
-            (cid, body.class_id, body.date, (body.reason or "").strip() or "Cancelled by admin", actor.user["id"], ts),
+            (cid, body.class_id, body.date, reason, actor.user["id"], ts),
         )
-        log_audit(conn, actor, "LECTURE_CANCELLED", class_id=body.class_id, reason=f"{body.date}: {(body.reason or '').strip() or 'Cancelled'}")
+        conn.execute(
+            """INSERT INTO lecture_overrides
+               (id, class_id, original_date, original_schedule_time, original_room, status, new_date, new_schedule_time, new_room, reason, created_by, created_at)
+               VALUES (?,?,?,?,?,'CANCELLED',NULL,NULL,NULL,?,?,?)
+               ON CONFLICT(class_id, original_date) DO UPDATE SET
+                 status = 'CANCELLED', new_date = NULL, new_schedule_time = NULL, new_room = NULL, reason = excluded.reason""",
+            (new_id("ov"), body.class_id, body.date, cls["schedule_time"], cls["room"], reason, actor.user["id"], ts),
+        )
+        log_audit(conn, actor, "LECTURE_CANCELLED", class_id=body.class_id, reason=f"{body.date}: {reason}")
+    return {"ok": True}
+
+
+class LectureOverrideIn(BaseModel):
+    class_id: str
+    original_date: str = Field(pattern=DATE)
+    status: Literal["CANCELLED", "RESCHEDULED"]
+    new_date: str | None = Field(default=None, pattern=DATE)
+    new_schedule_time: str | None = Field(default=None, max_length=120)
+    new_room: str | None = Field(default=None, max_length=120)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/lecture-overrides")
+def upsert_lecture_override(body: LectureOverrideIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "FACULTY", "ADMIN")
+    ts = now_iso()
+    with transaction() as conn:
+        cls = require_class_access(conn, actor, body.class_id)
+        new_date = (body.new_date or body.original_date) if body.status == "RESCHEDULED" else None
+        new_time = ((body.new_schedule_time or "").strip() or cls.get("schedule_time") or "") if body.status == "RESCHEDULED" else None
+        new_room = ((body.new_room or "").strip() or cls.get("room") or "") if body.status == "RESCHEDULED" else None
+        reason = (body.reason or "").strip() or None
+        ov_id = new_id("ov")
+        conn.execute(
+            """INSERT INTO lecture_overrides
+               (id, class_id, original_date, original_schedule_time, original_room, status, new_date, new_schedule_time, new_room, reason, created_by, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(class_id, original_date) DO UPDATE SET
+                 status = excluded.status,
+                 new_date = excluded.new_date,
+                 new_schedule_time = excluded.new_schedule_time,
+                 new_room = excluded.new_room,
+                 reason = excluded.reason,
+                 created_by = excluded.created_by""",
+            (
+                ov_id,
+                cls["id"],
+                body.original_date,
+                cls.get("schedule_time") or "",
+                cls.get("room") or "",
+                body.status,
+                new_date,
+                new_time,
+                new_room,
+                reason,
+                actor.user["id"],
+                ts,
+            ),
+        )
+        saved = row(
+            conn.execute(
+                "SELECT * FROM lecture_overrides WHERE class_id = ? AND original_date = ?",
+                (cls["id"], body.original_date),
+            ).fetchone()
+        )
+        log_audit(
+            conn,
+            actor,
+            "LECTURE_CANCELLED" if body.status == "CANCELLED" else "LECTURE_RESCHEDULED",
+            class_id=cls["id"],
+            reason=f"{body.original_date}" + (f" -> {new_date} {new_time}" if body.status == "RESCHEDULED" else "") + (f" ({reason})" if reason else ""),
+        )
+    return saved
+
+
+@router.delete("/lecture-overrides/{override_id}")
+def delete_lecture_override(override_id: str, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "FACULTY", "ADMIN")
+    with transaction() as conn:
+        ov = row(conn.execute("SELECT * FROM lecture_overrides WHERE id = ?", (override_id,)).fetchone())
+        if not ov:
+            raise HTTPException(404, "Override not found.")
+        require_class_access(conn, actor, ov["class_id"])
+        conn.execute("DELETE FROM lecture_overrides WHERE id = ?", (override_id,))
+        conn.execute("DELETE FROM cancelled_lectures WHERE class_id = ? AND date = ?", (ov["class_id"], ov["original_date"]))
+        log_audit(conn, actor, "LECTURE_OVERRIDE_REMOVED", class_id=ov["class_id"], reason=ov["original_date"])
     return {"ok": True}
 
 

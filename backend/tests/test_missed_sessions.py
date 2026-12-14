@@ -91,3 +91,72 @@ def test_missed_sessions_exclusions_and_followup(server):
             cols = ", ".join(s.keys())
             qs = ", ".join("?" for _ in s.keys())
             conn.execute(f"INSERT OR IGNORE INTO sessions({cols}) VALUES ({qs})", tuple(s))
+
+
+def test_lecture_reschedule_and_cancel_overrides(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    faculty = login(server, "EMP-101", "password123", "FACULTY")
+
+    st = admin.get("/api/state").json()
+    fac_id = faculty.get("/api/state").json()["me"]["faculty_id"]
+    cls = next(c for c in st["classes"] if c["faculty_id"] == fac_id and (c.get("day_of_week") or "").strip())
+
+    today = date.today()
+    weekday_tokens = (("mon", "monday"), ("tue", "tuesday"), ("wed", "wednesday"), ("thu", "thursday"), ("fri", "friday"), ("sat", "saturday"), ("sun", "sunday"))
+    dow_raw = cls["day_of_week"].lower()
+    orig_day = None
+    for offset in range(0, 7):
+        d = today - timedelta(days=offset)
+        short_tok, full_tok = weekday_tokens[d.weekday()]
+        if dow_raw in ("daily", "today", "everyday", "all") or short_tok in dow_raw or full_tok in dow_raw:
+            orig_day = d.isoformat()
+            break
+    assert orig_day is not None
+    new_day = (today - timedelta(days=1)).isoformat() if orig_day == today.isoformat() else today.isoformat()
+
+    with transaction() as conn:
+        saved_sessions = conn.execute(
+            "SELECT * FROM sessions WHERE class_id = ? AND substr(start_time, 1, 10) IN (?, ?)",
+            (cls["id"], orig_day, new_day),
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM sessions WHERE class_id = ? AND substr(start_time, 1, 10) IN (?, ?)",
+            (cls["id"], orig_day, new_day),
+        )
+
+    # Faculty reschedules orig_day -> new_day with new time & room
+    r = faculty.post(
+        "/api/lecture-overrides",
+        json={
+            "class_id": cls["id"],
+            "original_date": orig_day,
+            "status": "RESCHEDULED",
+            "new_date": new_day,
+            "new_schedule_time": "04:00 PM - 05:00 PM",
+            "new_room": "Room 999",
+            "reason": "Lab swap",
+        },
+    )
+    assert r.status_code == 200, r.text
+    ov = r.json()
+    assert ov["original_schedule_time"] == cls["schedule_time"]
+    assert ov["original_room"] == cls["room"]
+    assert ov["new_date"] == new_day
+
+    # Missed-session report excludes orig_day and shows the lecture once at new_day with updated time & room
+    missed = admin.get("/api/admin/missed-sessions?days=7").json()["items"]
+    assert not any(it["class_id"] == cls["id"] and it["date"] == orig_day for it in missed)
+    moved_hits = [it for it in missed if it["class_id"] == cls["id"] and it["date"] == new_day]
+    assert len(moved_hits) == 1
+    assert moved_hits[0]["schedule_time"] == "04:00 PM - 05:00 PM"
+    assert moved_hits[0]["room"] == "Room 999"
+
+    # Restoring removes the override
+    assert faculty.delete(f"/api/lecture-overrides/{ov['id']}").status_code == 200
+
+    # Restore any sessions
+    with transaction() as conn:
+        for s in saved_sessions:
+            cols = ", ".join(s.keys())
+            qs = ", ".join("?" for _ in s.keys())
+            conn.execute(f"INSERT OR IGNORE INTO sessions({cols}) VALUES ({qs})", tuple(s))

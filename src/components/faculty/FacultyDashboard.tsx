@@ -31,6 +31,7 @@ export const FacultyDashboard: React.FC = () => {
     reviewCorrectionRequest, correctionRequests, leaveApplications,
     extraClasses, cancelExtraClass, getClassEnrolledStudents,
     manualUpdateAttendance, removeClass, substitutions,
+    lectureOverrides, saveLectureOverride, removeLectureOverride,
     offlineRollCallCount, offlineRollCalls, syncOfflineRollCalls, dismissOfflineRollCall,
   } = useAttendance();
 
@@ -53,6 +54,14 @@ export const FacultyDashboard: React.FC = () => {
   const [faceScannerClass, setFaceScannerClass] = useState<CollegeClass | null>(null);
   const [ledgerClassFilter, setLedgerClassFilter] = useState<string>('ALL');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [overrideTarget, setOverrideTarget] = useState<CollegeClass | null>(null);
+  const [overrideMode, setOverrideMode] = useState<'CANCELLED' | 'RESCHEDULED'>('RESCHEDULED');
+  const [overrideDate, setOverrideDate] = useState('');
+  const [overrideNewDate, setOverrideNewDate] = useState('');
+  const [overrideNewTime, setOverrideNewTime] = useState('');
+  const [overrideNewRoom, setOverrideNewRoom] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [overrideBusy, setOverrideBusy] = useState(false);
 
   if (!currentFaculty) return <div className="empty-state"><p>No faculty profile found.</p></div>;
 
@@ -115,6 +124,7 @@ export const FacultyDashboard: React.FC = () => {
     classes,
     extraClasses,
     substitutions,
+    lectureOverrides,
     sessions,
     facultyId: currentFaculty.id,
   });
@@ -352,18 +362,45 @@ export const FacultyDashboard: React.FC = () => {
                       {item.completedToday && !item.unfinishedSession && (
                         <span className="badge badge-success">Recorded Today</span>
                       )}
+                      {item.cancelledOverride && (
+                        <span className="badge badge-danger">Cancelled</span>
+                      )}
+                      {item.rescheduledOverride && (
+                        <span className="badge badge-warning">Rescheduled</span>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--gray-600)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                       <span><Clock size={11} style={{ display: 'inline', marginRight: 3 }} />{item.timeLabel}</span>
                       <span>Sem {item.cls.semester} · Div {item.cls.division}</span>
-                      {item.cls.room && <span><MapPin size={11} style={{ display: 'inline', marginRight: 2 }} />{item.cls.room}</span>}
+                      {item.roomLabel && <span><MapPin size={11} style={{ display: 'inline', marginRight: 2 }} />{item.roomLabel}</span>}
                       <span><Users size={11} style={{ display: 'inline', marginRight: 3 }} />{enrolledCount} students</span>
                       {item.extraTopic && <span>Topic: {item.extraTopic}</span>}
                     </div>
+                    {item.rescheduledOverride && (
+                      <div style={{ fontSize: '0.72rem', color: 'var(--amber-700, #b45309)' }}>
+                        Originally: {item.rescheduledOverride.original_date}
+                        {item.rescheduledOverride.original_schedule_time ? ` · ${item.rescheduledOverride.original_schedule_time}` : ''}
+                        {item.rescheduledOverride.original_room ? ` · ${item.rescheduledOverride.original_room}` : ''}
+                        {item.rescheduledOverride.reason ? ` (${item.rescheduledOverride.reason})` : ''}
+                      </div>
+                    )}
+                    {item.cancelledOverride?.reason && (
+                      <div style={{ fontSize: '0.72rem', color: 'var(--red-600)' }}>
+                        Reason: {item.cancelledOverride.reason}
+                      </div>
+                    )}
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    {item.unfinishedSession ? (
+                    {item.cancelledOverride ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void removeLectureOverride(item.cancelledOverride!.id)}
+                      >
+                        Restore Lecture
+                      </button>
+                    ) : item.unfinishedSession ? (
                       <>
                         <button
                           type="button"
@@ -409,6 +446,31 @@ export const FacultyDashboard: React.FC = () => {
                         >
                           <Play size={13} /> QR
                         </button>
+                        {item.rescheduledOverride ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => void removeLectureOverride(item.rescheduledOverride!.id)}
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              setOverrideTarget(item.cls);
+                              setOverrideMode('RESCHEDULED');
+                              setOverrideDate(todayIso);
+                              setOverrideNewDate(todayIso);
+                              setOverrideNewTime(item.cls.schedule_time || '');
+                              setOverrideNewRoom(item.cls.room || '');
+                              setOverrideReason('');
+                            }}
+                          >
+                            Cancel / Move
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -1111,6 +1173,97 @@ export const FacultyDashboard: React.FC = () => {
           window.alert(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
         }}
       />
+
+      {overrideTarget && (
+        <div className="modal-overlay" onClick={() => !overrideBusy && setOverrideTarget(null)} style={{ zIndex: 350 }}>
+          <div className="modal-content" style={{ maxWidth: 460, width: '95%' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.875rem', paddingBottom: '0.625rem', borderBottom: '1px solid var(--border)' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-heading)' }}>Cancel or Reschedule Lecture</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  {subjects.find((s) => s.id === overrideTarget.subject_id)?.name || 'Class'} · Sem {overrideTarget.semester}-{overrideTarget.division}
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOverrideTarget(null)} disabled={overrideBusy}>
+                <XIcon size={16} />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!overrideDate || overrideBusy) return;
+                setOverrideBusy(true);
+                try {
+                  await saveLectureOverride({
+                    class_id: overrideTarget.id,
+                    original_date: overrideDate,
+                    status: overrideMode,
+                    new_date: overrideMode === 'RESCHEDULED' ? (overrideNewDate || overrideDate) : undefined,
+                    new_schedule_time: overrideMode === 'RESCHEDULED' ? overrideNewTime : undefined,
+                    new_room: overrideMode === 'RESCHEDULED' ? overrideNewRoom : undefined,
+                    reason: overrideReason || undefined,
+                  });
+                  setOverrideTarget(null);
+                } finally {
+                  setOverrideBusy(false);
+                }
+              }}
+            >
+              <div className="form-group">
+                <label className="form-label">Action</label>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${overrideMode === 'RESCHEDULED' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setOverrideMode('RESCHEDULED')}
+                  >
+                    Reschedule / Swap Room
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${overrideMode === 'CANCELLED' ? 'btn-danger' : 'btn-secondary'}`}
+                    onClick={() => setOverrideMode('CANCELLED')}
+                  >
+                    Cancel Lecture
+                  </button>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Original Lecture Date</label>
+                <input type="date" className="form-input" value={overrideDate} onChange={(e) => setOverrideDate(e.target.value)} required />
+              </div>
+              {overrideMode === 'RESCHEDULED' && (
+                <>
+                  <div className="form-group">
+                    <label className="form-label">New Date</label>
+                    <input type="date" className="form-input" value={overrideNewDate} onChange={(e) => setOverrideNewDate(e.target.value)} required />
+                  </div>
+                  <div className="grid-2" style={{ gap: '0.5rem' }}>
+                    <div className="form-group">
+                      <label className="form-label">New Time</label>
+                      <input type="text" className="form-input" placeholder="e.g. 02:00 PM - 03:00 PM" value={overrideNewTime} onChange={(e) => setOverrideNewTime(e.target.value)} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">New Room</label>
+                      <input type="text" className="form-input" placeholder="e.g. Room 405" value={overrideNewRoom} onChange={(e) => setOverrideNewRoom(e.target.value)} />
+                    </div>
+                  </div>
+                </>
+              )}
+              <div className="form-group">
+                <label className="form-label">Reason (shown to students)</label>
+                <input type="text" className="form-input" placeholder="e.g. Lab maintenance / Room swap" value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setOverrideTarget(null)} disabled={overrideBusy}>Close</button>
+                <button type="submit" className={`btn ${overrideMode === 'CANCELLED' ? 'btn-danger' : 'btn-primary'}`} disabled={overrideBusy}>
+                  {overrideBusy ? 'Saving…' : overrideMode === 'CANCELLED' ? 'Confirm Cancellation' : 'Save Reschedule'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <SessionRecordsModal sessionId={editingSessionId} onClose={() => setEditingSessionId(null)} />
 

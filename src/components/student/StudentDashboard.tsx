@@ -34,6 +34,7 @@ export const StudentDashboard: React.FC = () => {
     academicTerms,
     activeTerm,
     extraClasses,
+    lectureOverrides,
     notifications,
     createParentLink,
     getStudentEnrolledClassIds,
@@ -581,6 +582,18 @@ export const StudentDashboard: React.FC = () => {
               const subject = subjects.find((s) => s.id === cls.subject_id);
               const faculty = facultyList.find((f) => f.id === cls.faculty_id);
               const isActive = activeSession?.class_id === cls.id;
+              const now = new Date();
+              const todayIso = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+              const ov = lectureOverrides.find(
+                (o) =>
+                  o.class_id === cls.id &&
+                  ((o.status === 'RESCHEDULED' && o.new_date === todayIso) || o.original_date === todayIso),
+              );
+              const isCancelled = ov?.status === 'CANCELLED' && ov.original_date === todayIso;
+              const isMovedToday = ov?.status === 'RESCHEDULED' && ov.new_date === todayIso;
+              const isMovedAway = ov?.status === 'RESCHEDULED' && ov.original_date === todayIso && ov.new_date !== todayIso;
+              const displayTime = isMovedToday ? (ov?.new_schedule_time || cls.schedule_time) : cls.schedule_time;
+              const displayRoom = isMovedToday ? (ov?.new_room || cls.room) : cls.room;
               const alreadyMarked = records.some(
                 (r) =>
                   r.class_id === cls.id &&
@@ -638,13 +651,13 @@ export const StudentDashboard: React.FC = () => {
                         {subject?.name}
                       </div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', display: 'flex', gap: '0.875rem', marginTop: 2, flexWrap: 'wrap' }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 3, textDecoration: isCancelled || isMovedAway ? 'line-through' : undefined }}>
                           <Clock size={11} />
-                          {cls.schedule_time}
+                          {displayTime}
                         </span>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 3, textDecoration: isCancelled || isMovedAway ? 'line-through' : undefined }}>
                           <MapPin size={11} />
-                          {cls.room}
+                          {displayRoom}
                         </span>
                         {faculty && (
                           <span style={{ display: 'flex', alignItems: 'center', gap: 3, color: 'var(--gray-400)' }}>
@@ -653,6 +666,21 @@ export const StudentDashboard: React.FC = () => {
                           </span>
                         )}
                       </div>
+                      {isCancelled && (
+                        <div style={{ fontSize: '0.6875rem', color: 'var(--red-600)', marginTop: 4, fontWeight: 600 }}>
+                          Cancelled today{ov?.reason ? `: ${ov.reason}` : ''}
+                        </div>
+                      )}
+                      {isMovedToday && (
+                        <div style={{ fontSize: '0.6875rem', color: 'var(--amber-700, #b45309)', marginTop: 4, fontWeight: 600 }}>
+                          Rescheduled from {ov?.original_date}{ov?.original_schedule_time ? ` (${ov.original_schedule_time})` : ''}{ov?.reason ? ` · ${ov.reason}` : ''}
+                        </div>
+                      )}
+                      {isMovedAway && (
+                        <div style={{ fontSize: '0.6875rem', color: 'var(--amber-700, #b45309)', marginTop: 4, fontWeight: 600 }}>
+                          Moved to {ov?.new_date}{ov?.new_schedule_time ? ` · ${ov.new_schedule_time}` : ''}{ov?.new_room ? ` · ${ov.new_room}` : ''}
+                        </div>
+                      )}
                       {latestTopic && (
                         <div style={{ fontSize: '0.6875rem', color: 'var(--blue-700)', background: 'var(--blue-50)', border: '1px solid var(--blue-100)', padding: '0.15rem 0.4rem', borderRadius: 'var(--r-sm)', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                           <BookOpen size={11} />
@@ -664,7 +692,11 @@ export const StudentDashboard: React.FC = () => {
 
                   {/* Clean Timetable Status Badge */}
                   <div>
-                    {alreadyMarked ? (
+                    {isCancelled ? (
+                      <span className="badge badge-danger" style={{ whiteSpace: 'nowrap' }}>Cancelled</span>
+                    ) : isMovedAway ? (
+                      <span className="badge badge-warning" style={{ whiteSpace: 'nowrap' }}>Moved</span>
+                    ) : alreadyMarked ? (
                       <span
                         style={{
                           display: 'inline-flex',

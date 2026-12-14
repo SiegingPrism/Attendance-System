@@ -25,6 +25,7 @@ import {
   FaceFrame,
   FaceIdentity,
   LeaveApplication,
+  LectureOverride,
   StudentNotification,
   LeaveType,
   OverallAttendanceSummary,
@@ -64,6 +65,7 @@ interface ServerState {
   academic_terms?: AcademicTerm[];
   extra_classes: ExtraClassSchedule[];
   substitutions?: FacultySubstitution[];
+  lecture_overrides?: LectureOverride[];
   announcements: Announcement[];
   settings: { min_attendance_threshold: number };
 }
@@ -146,6 +148,7 @@ interface AttendanceContextType {
   activeTerm: AcademicTerm | null;
   extraClasses: ExtraClassSchedule[];
   substitutions: FacultySubstitution[];
+  lectureOverrides: LectureOverride[];
   announcements: Announcement[];
   notifications: StudentNotification[];
 
@@ -196,6 +199,16 @@ interface AttendanceContextType {
   ) => Promise<{ sent: number; queued: number; failed: number; email_configured: boolean; webhook_configured?: boolean }>;
   assignSubstitute: (input: { classId: string; substituteFacultyId: string; date: string; reason?: string }) => Promise<FacultySubstitution>;
   cancelSubstitution: (subId: string) => Promise<void>;
+  saveLectureOverride: (input: {
+    class_id: string;
+    original_date: string;
+    status: 'CANCELLED' | 'RESCHEDULED';
+    new_date?: string;
+    new_schedule_time?: string;
+    new_room?: string;
+    reason?: string;
+  }) => Promise<LectureOverride>;
+  removeLectureOverride: (overrideId: string) => Promise<void>;
   createParentLink: (studentId: string) => Promise<{ token: string; expires_at: string }>;
 
   // Classes & timetable
@@ -679,6 +692,26 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
+  const saveLectureOverride = useCallback(
+    async (input: {
+      class_id: string;
+      original_date: string;
+      status: 'CANCELLED' | 'RESCHEDULED';
+      new_date?: string;
+      new_schedule_time?: string;
+      new_room?: string;
+      reason?: string;
+    }) => mutate<LectureOverride>('POST', '/api/lecture-overrides', input),
+    [mutate]
+  );
+
+  const removeLectureOverride = useCallback(
+    async (overrideId: string) => {
+      await mutate('DELETE', `/api/lecture-overrides/${overrideId}`);
+    },
+    [mutate]
+  );
+
   const createParentLink = useCallback(
     (studentId: string) =>
       mutate<{ token: string; expires_at: string }>('POST', `/api/students/${studentId}/parent-link`, {}),
@@ -1051,6 +1084,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     activeTerm,
     extraClasses: data?.extra_classes ?? [],
     substitutions: data?.substitutions ?? [],
+    lectureOverrides: data?.lecture_overrides ?? [],
     announcements: data?.announcements ?? [],
     minAttendanceThreshold,
     setMinAttendanceThreshold,
@@ -1076,6 +1110,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     dispatchNotices,
     assignSubstitute,
     cancelSubstitution,
+    saveLectureOverride,
+    removeLectureOverride,
     createParentLink,
     addClass,
     updateClass,

@@ -70,6 +70,7 @@ def get_state(actor: Actor = Depends(current_actor)):
             "records": lambda c: all_rows(c, "SELECT * FROM records"),
             "correction_requests": lambda c: all_rows(c, "SELECT * FROM correction_requests ORDER BY created_at DESC"),
             "leave_applications": lambda c: all_rows(c, "SELECT * FROM leave_applications ORDER BY applied_at DESC"),
+            "lecture_overrides": lambda c: all_rows(c, "SELECT * FROM lecture_overrides ORDER BY original_date DESC, created_at DESC"),
         })
         res = _run_queries(tasks)
         students = [student_out(s, res["faces"].get(s["id"]), include_face_detail=True) for s in res["students_raw"]]
@@ -107,6 +108,8 @@ def get_state(actor: Actor = Depends(current_actor)):
                 c, f"SELECT * FROM correction_requests WHERE class_id IN ({own_classes}) ORDER BY created_at DESC", (fid,)),
             "leave_applications": lambda c: all_rows(
                 c, f"SELECT * FROM leave_applications WHERE student_id IN ({my_students}) ORDER BY applied_at DESC", fparams),
+            "lecture_overrides": lambda c: all_rows(
+                c, f"SELECT * FROM lecture_overrides WHERE class_id IN ({my_classes}) ORDER BY original_date DESC, created_at DESC", fparams),
         })
         res = _run_queries(tasks)
         with transaction(write=False) as conn:
@@ -128,6 +131,8 @@ def get_state(actor: Actor = Depends(current_actor)):
                 c, "SELECT * FROM leave_applications WHERE student_id = ? ORDER BY applied_at DESC", (sid,)),
             "notifications": lambda c: all_rows(
                 c, "SELECT id, subject, body, channel, created_at FROM notifications WHERE student_id = ? ORDER BY created_at DESC LIMIT 10", (sid,)),
+            "lecture_overrides": lambda c: all_rows(
+                c, f"SELECT * FROM lecture_overrides WHERE class_id IN ({my_classes}) ORDER BY original_date DESC, created_at DESC", (sid,)),
         })
         res = _run_queries(tasks)
         res["users"] = [actor.user]
@@ -151,6 +156,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "classes": res["classes"],
         "academic_events": res["academic_events"],
         "academic_terms": res["academic_terms"],
+        "lecture_overrides": res.get("lecture_overrides", []),
         "extra_classes": res["extra_classes"],
         "substitutions": res["substitutions"],
         "announcements": res["announcements"],

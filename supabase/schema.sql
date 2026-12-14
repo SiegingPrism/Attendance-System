@@ -260,3 +260,19 @@ CREATE TABLE IF NOT EXISTS cancelled_lectures (
     created_at TEXT NOT NULL,
     UNIQUE (class_id, date)
 );
+
+CREATE TABLE IF NOT EXISTS lecture_overrides (
+    id TEXT PRIMARY KEY,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    original_date TEXT NOT NULL,
+    original_schedule_time TEXT,
+    original_room TEXT,
+    status TEXT NOT NULL CHECK (status IN ('CANCELLED', 'RESCHEDULED')),
+    new_date TEXT,
+    new_schedule_time TEXT,
+    new_room TEXT,
+    reason TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (class_id, original_date)
+);

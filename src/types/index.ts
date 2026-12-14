@@ -275,6 +275,21 @@ export interface FacultySubstitution {
   created_at: string;
 }
 
+export interface LectureOverride {
+  id: string;
+  class_id: string;
+  original_date: string;
+  original_schedule_time?: string | null;
+  original_room?: string | null;
+  status: 'CANCELLED' | 'RESCHEDULED';
+  new_date?: string | null;
+  new_schedule_time?: string | null;
+  new_room?: string | null;
+  reason?: string | null;
+  created_by: string;
+  created_at: string;
+}
+
 export interface StudentNotification {
   id: string;
   subject: string;
