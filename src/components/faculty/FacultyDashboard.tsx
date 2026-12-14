@@ -14,6 +14,7 @@ import { LeaveApplicationsInboxModal } from './LeaveApplicationsInboxModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { ScheduleExtraClassModal } from './ScheduleExtraClassModal';
 import { SubstituteModal } from './SubstituteModal';
+import { ReviewSessionModal } from './ReviewSessionModal';
 import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { SessionRecordsModal } from './SessionRecordsModal';
 import { exportClassMatrixCSV } from '../../utils/exportUtils';
@@ -25,7 +26,7 @@ import { StartSessionOptions } from '../../context/AttendanceContext';
 export const FacultyDashboard: React.FC = () => {
   const {
     currentFaculty, classes, subjects, records, sessions,
-    activeSession, startAttendanceSession, closeAttendanceSession,
+    activeSession, startAttendanceSession,
     reviewCorrectionRequest, correctionRequests, leaveApplications,
     extraClasses, cancelExtraClass, getClassEnrolledStudents,
     manualUpdateAttendance, removeClass, substitutions,
@@ -43,6 +44,7 @@ export const FacultyDashboard: React.FC = () => {
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [isExtraClassModalOpen, setIsExtraClassModalOpen] = useState(false);
   const [isSubstituteModalOpen, setIsSubstituteModalOpen] = useState(false);
+  const [isReviewSessionOpen, setIsReviewSessionOpen] = useState(false);
   const [selectedClassForAttendance, setSelectedClassForAttendance] = useState<CollegeClass | null>(null);
   const [selectedClassForEdit, setSelectedClassForEdit] = useState<CollegeClass | null>(null);
   const [viewMode, setViewMode] = useState<'LIST' | 'SCHEDULE'>('LIST');
@@ -74,11 +76,9 @@ export const FacultyDashboard: React.FC = () => {
     setIsSessionModalOpen(true);
   };
 
-  const endSession = async () => {
+  const endSession = () => {
     if (!activeSession) return;
-    if (!window.confirm('End this session? Students who have not been marked will be recorded absent.')) return;
-    const res = await closeAttendanceSession(activeSession.id);
-    window.alert(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
+    setIsReviewSessionOpen(true);
   };
 
   const handleOpenAddModal = () => {
@@ -947,6 +947,16 @@ export const FacultyDashboard: React.FC = () => {
       <SubstituteModal
         isOpen={isSubstituteModalOpen}
         onClose={() => setIsSubstituteModalOpen(false)}
+      />
+
+      {/* Modal: Review Attendance Before Closing */}
+      <ReviewSessionModal
+        session={activeSession}
+        isOpen={isReviewSessionOpen}
+        onClose={() => setIsReviewSessionOpen(false)}
+        onClosed={(res) => {
+          window.alert(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
+        }}
       />
 
       <SessionRecordsModal sessionId={editingSessionId} onClose={() => setEditingSessionId(null)} />

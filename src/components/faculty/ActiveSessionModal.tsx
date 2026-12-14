@@ -3,6 +3,7 @@ import { useAttendance, StartSessionOptions } from '../../context/AttendanceCont
 import { QRCodeSVG } from 'qrcode.react';
 import { X, Clock, Power, QrCode, CheckCircle2, Users, Scan, MapPin, AlertCircle } from 'lucide-react';
 import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
+import { ReviewSessionModal } from './ReviewSessionModal';
 import { SessionQR } from '../../types';
 import { errorMessage } from '../../api/client';
 
@@ -29,7 +30,7 @@ const METHOD_LABEL: Record<string, string> = { QR: 'QR', FACE: 'Face', MANUAL: '
 
 export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, onClose, onStart }) => {
   const {
-    activeSession, classes, subjects, records, getSessionQR, closeAttendanceSession,
+    activeSession, classes, subjects, records, getSessionQR,
     manualUpdateAttendance, currentFaculty, getClassEnrolledStudents,
   } = useAttendance();
 
@@ -42,6 +43,7 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [isFaceModalOpen, setIsFaceModalOpen] = useState(false);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
 
   const sessionId = activeSession?.id;
 
@@ -175,15 +177,8 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
   const interval = qr?.interval_sec ?? activeSession.token_refresh_interval_sec ?? 30;
   const timeLeft = qr ? Math.max(0, Math.ceil((qr.expires_at - now) / 1000)) : interval;
 
-  const handleClose = async () => {
-    if (!window.confirm('End this session? Students who have not been marked will be recorded absent.')) return;
-    try {
-      const res = await closeAttendanceSession(activeSession.id);
-      window.alert(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
-      onClose();
-    } catch (err) {
-      window.alert(errorMessage(err));
-    }
+  const handleClose = () => {
+    setIsReviewOpen(true);
   };
 
   // --- Active session: QR display + live roster ---
@@ -314,6 +309,16 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
         isOpen={isFaceModalOpen}
         onClose={() => setIsFaceModalOpen(false)}
         targetClass={currentClass}
+      />
+
+      <ReviewSessionModal
+        session={activeSession}
+        isOpen={isReviewOpen}
+        onClose={() => setIsReviewOpen(false)}
+        onClosed={(res) => {
+          window.alert(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
+          onClose();
+        }}
       />
     </div>
   );

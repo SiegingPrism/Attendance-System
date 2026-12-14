@@ -29,6 +29,7 @@ import {
 import { applyHardwareZoom, inspectCameraCapabilities, soundEffects } from '../../utils/cameraZoomController';
 import { errorMessage } from '../../api/client';
 import { FaceEnrollmentModal } from '../student/FaceEnrollmentModal';
+import { ReviewSessionModal } from './ReviewSessionModal';
 
 interface FaceAttendanceScannerModalProps {
   isOpen: boolean;
@@ -81,7 +82,7 @@ const RETRY_LIVENESS_MS = 1500;
 export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProps> = ({ isOpen, onClose, targetClass }) => {
   const {
     classes, subjects, currentFaculty, currentRole, activeSession, records, substitutions,
-    startAttendanceSession, closeAttendanceSession, markAttendanceViaFace, manualUpdateAttendance,
+    startAttendanceSession, markAttendanceViaFace, manualUpdateAttendance,
     identifyFaces, getClassEnrolledStudents,
   } = useAttendance();
 
@@ -110,6 +111,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [enrollStudent, setEnrollStudent] = useState<Student | null>(null);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
 
   const cls = classes.find((c) => c.id === classId) ?? null;
   const subject = cls ? subjects.find((s) => s.id === cls.subject_id) : null;
@@ -489,18 +491,9 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     void handleStartSession();
   }, [isOpen, activeSession, cls, cameraOn, modelState, handleStartSession]);
 
-  const handleEndSession = async () => {
+  const handleEndSession = () => {
     if (!session) return;
-    if (!window.confirm('End this session? Students not marked present will be recorded absent.')) return;
-    setBusy('Closing session…');
-    try {
-      const res = await closeAttendanceSession(session.id);
-      setNotice(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
-    } catch (err) {
-      setNotice(errorMessage(err));
-    } finally {
-      setBusy(null);
-    }
+    setIsReviewOpen(true);
   };
 
   // Enrollment uses its own guided camera view, so release this camera meanwhile.
@@ -843,6 +836,14 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
         </div>
       </div>
       <FaceEnrollmentModal isOpen={!!enrollStudent} student={enrollStudent} onClose={handleEnrollClosed} />
+      <ReviewSessionModal
+        session={session}
+        isOpen={isReviewOpen}
+        onClose={() => setIsReviewOpen(false)}
+        onClosed={(res) => {
+          setNotice(`Session closed: ${res.present} present, ${res.marked_absent} marked absent.`);
+        }}
+      />
     </div>
   );
 };
