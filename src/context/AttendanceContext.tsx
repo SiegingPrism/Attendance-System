@@ -608,7 +608,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           roster: payload.roster,
         });
         if (!saved.ok) {
-          throw new Error(`Unable to queue roll call offline: ${saved.error}`);
+          const msg = 'error' in saved ? saved.error : 'Unknown storage error.';
+          throw new Error(`Unable to queue roll call offline: ${msg}`);
         }
         setOfflineRollCalls(getOfflineRollCalls(currentUserId));
         return { recordedCount: roster.length, queuedOffline: true };
