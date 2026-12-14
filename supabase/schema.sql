@@ -250,3 +250,13 @@ CREATE TABLE IF NOT EXISTS academic_terms (
     closed_at TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS cancelled_lectures (
+    id TEXT PRIMARY KEY,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    reason TEXT,
+    cancelled_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (class_id, date)
+);

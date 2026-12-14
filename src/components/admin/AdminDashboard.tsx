@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { CollegeClass, Student } from '../../types';
 import {
@@ -101,6 +101,44 @@ export const AdminDashboard: React.FC = () => {
   const [editTermStart, setEditTermStart] = useState('');
   const [editTermEnd, setEditTermEnd] = useState('');
   const [termBusy, setTermBusy] = useState(false);
+
+  // Missed-session report state
+  const [missedDays, setMissedDays] = useState(7);
+  const [missedLoading, setMissedLoading] = useState(false);
+  const [missedItems, setMissedItems] = useState<Array<{
+    class_id: string;
+    date: string;
+    subject_name: string;
+    subject_code: string;
+    semester: number;
+    division: string;
+    schedule_time: string;
+    room: string;
+    faculty_id: string;
+    faculty_name: string;
+    faculty_email: string;
+    is_substitute: boolean;
+    status: 'UNCLOSED' | 'UNRECORDED';
+  }>>([]);
+  const [missedBusyKey, setMissedBusyKey] = useState<string | null>(null);
+
+  const loadMissedSessions = useCallback(async (days = missedDays) => {
+    setMissedLoading(true);
+    try {
+      const res = await api<{ items: typeof missedItems }>('GET', `/api/admin/missed-sessions?days=${days}`);
+      setMissedItems(res.items);
+    } catch {
+      // handled by api client
+    } finally {
+      setMissedLoading(false);
+    }
+  }, [missedDays]);
+
+  useEffect(() => {
+    if (activeTab === 'REPORTS') {
+      void loadMissedSessions(missedDays);
+    }
+  }, [activeTab, missedDays, loadMissedSessions]);
 
   const [studentSearch, setStudentSearch] = useState('');
   const [facultySearch, setFacultySearch] = useState('');
@@ -708,6 +746,130 @@ export const AdminDashboard: React.FC = () => {
                   )}
                 </tbody>
               </table>
+            </div>
+
+            {/* Missed Sessions Report */}
+            <div style={{ marginTop: '1.5rem', padding: '1rem 1.25rem', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-lg)', background: 'var(--gray-50)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.9375rem', color: 'var(--gray-900)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <AlertTriangle size={15} color="var(--amber-600)" /> Missed-Session Report ({missedItems.length})
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--gray-500)' }}>
+                    Scheduled lectures with no finalized attendance (holidays &amp; cancellations excluded). Unrecorded lectures never count as student absences.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <select
+                    className="form-select form-select-sm"
+                    style={{ width: 'auto' }}
+                    value={missedDays}
+                    onChange={(e) => setMissedDays(Number(e.target.value))}
+                    aria-label="Missed sessions window"
+                  >
+                    <option value={7}>Last 7 days</option>
+                    <option value={14}>Last 14 days</option>
+                    <option value={30}>Last 30 days</option>
+                  </select>
+                  <button type="button" className="btn btn-secondary btn-xs" onClick={() => void loadMissedSessions(missedDays)} disabled={missedLoading}>
+                    <RefreshCw size={12} /> {missedLoading ? 'Checking…' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
+
+              {missedItems.length === 0 ? (
+                <div style={{ fontSize: '0.8125rem', color: 'var(--gray-500)', padding: '0.5rem 0' }}>
+                  No unrecorded scheduled lectures found in the selected window.
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Subject / Class</th>
+                        <th>Assigned Instructor</th>
+                        <th>Status</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {missedItems.map((m) => {
+                        const rowKey = `${m.class_id}:${m.date}`;
+                        const busy = missedBusyKey === rowKey;
+                        return (
+                          <tr key={rowKey}>
+                            <td style={{ fontWeight: 600 }}>{m.date}</td>
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{m.subject_code} — {m.subject_name}</div>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                                Sem {m.semester} · Div {m.division} {m.schedule_time ? `· ${m.schedule_time}` : ''}
+                              </div>
+                            </td>
+                            <td>
+                              <span style={{ fontWeight: 600 }}>{m.faculty_name}</span>
+                              {m.is_substitute && (
+                                <span className="badge badge-info" style={{ marginLeft: 6 }}>Substitute</span>
+                              )}
+                            </td>
+                            <td>
+                              <span className={`badge ${m.status === 'UNCLOSED' ? 'badge-warning' : 'badge-danger'}`}>
+                                {m.status === 'UNCLOSED' ? 'Unclosed Session' : 'No Session Recorded'}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs"
+                                disabled={busy || !m.faculty_id}
+                                onClick={async () => {
+                                  setMissedBusyKey(rowKey);
+                                  try {
+                                    const res = await api<{ faculty_name: string; status: string }>('POST', '/api/admin/missed-sessions/follow-up', {
+                                      class_id: m.class_id,
+                                      date: m.date,
+                                      faculty_id: m.faculty_id,
+                                    });
+                                    setAdminToastMsg(`Follow-up ${res.status === 'SENT' ? 'sent' : 'logged'} for ${res.faculty_name} (${m.date}).`);
+                                  } finally {
+                                    setMissedBusyKey(null);
+                                  }
+                                }}
+                              >
+                                <Send size={11} /> Follow Up
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs"
+                                disabled={busy}
+                                style={{ marginLeft: 4 }}
+                                onClick={async () => {
+                                  const reason = window.prompt(`Reason for cancelling ${m.subject_code} on ${m.date}:`, 'Lecture cancelled');
+                                  if (reason === null) return;
+                                  setMissedBusyKey(rowKey);
+                                  try {
+                                    await api('POST', '/api/admin/missed-sessions/cancel', {
+                                      class_id: m.class_id,
+                                      date: m.date,
+                                      reason,
+                                    });
+                                    setMissedItems((prev) => prev.filter((it) => !(it.class_id === m.class_id && it.date === m.date)));
+                                    setAdminToastMsg(`Marked ${m.subject_code} (${m.date}) as cancelled.`);
+                                  } finally {
+                                    setMissedBusyKey(null);
+                                  }
+                                }}
+                              >
+                                Mark Cancelled
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}

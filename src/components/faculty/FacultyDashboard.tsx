@@ -18,6 +18,7 @@ import { ReviewSessionModal } from './ReviewSessionModal';
 import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { SessionRecordsModal } from './SessionRecordsModal';
 import { exportClassMatrixCSV } from '../../utils/exportUtils';
+import { buildFacultyTodayItems } from '../../utils/scheduleUtils';
 import { Badge } from '../common/Badge';
 import { ProgressBar } from '../common/ProgressBar';
 import { CollegeClass } from '../../types';
@@ -109,6 +110,14 @@ export const FacultyDashboard: React.FC = () => {
     const rate = rs.length > 0 ? Math.round((attended / rs.length) * 100) : 0;
     return { total: enrolled.length, rate, sessions: sessionCount };
   };
+
+  const todayItems = buildFacultyTodayItems({
+    classes,
+    extraClasses,
+    substitutions,
+    sessions,
+    facultyId: currentFaculty.id,
+  });
 
   const myStudents = new Set(myClasses.flatMap((c) => getClassEnrolledStudents(c.id).map((s) => s.id))).size;
 
@@ -270,6 +279,144 @@ export const FacultyDashboard: React.FC = () => {
             <span style={{ fontSize: '0.75rem', color: 'var(--gray-400)' }}>{k.sub}</span>
           </div>
         ))}
+      </div>
+
+      {/* ══════════════════════════════════════════════
+          TODAY'S LECTURES
+      ══════════════════════════════════════════════ */}
+      <div className="section" style={{ marginBottom: '1.25rem' }}>
+        <div className="section-head" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div>
+            <div className="section-title">
+              <Clock size={16} color="var(--blue-600)" /> Today&apos;s Lectures
+            </div>
+            <div className="section-subtitle">
+              {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })} · Scheduled classes, substitutions, and unfinished sessions in order
+            </div>
+          </div>
+          <span className="badge badge-info">{todayItems.length} lecture{todayItems.length === 1 ? '' : 's'}</span>
+        </div>
+
+        {todayItems.length === 0 ? (
+          <div style={{ fontSize: '0.84rem', color: 'var(--gray-500)', padding: '0.75rem 0' }}>
+            No regular lectures, substitutions, or unfinished sessions scheduled for today.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+            {todayItems.map((item) => {
+              const sub = subjects.find((s) => s.id === item.cls.subject_id);
+              const enrolledCount = getClassEnrolledStudents(item.cls.id).length;
+              const isHighlighted = item.isNext || !!item.unfinishedSession;
+              return (
+                <div
+                  key={item.cls.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem',
+                    padding: '0.875rem 1rem',
+                    borderRadius: 'var(--r-md)',
+                    border: item.unfinishedSession
+                      ? '1.5px solid var(--green-400, #4ade80)'
+                      : item.isNext
+                        ? '1.5px solid var(--blue-500, #3b82f6)'
+                        : '1px solid var(--gray-200)',
+                    background: item.unfinishedSession
+                      ? 'var(--green-50)'
+                      : item.isNext
+                        ? 'var(--blue-50)'
+                        : 'var(--gray-50)',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 220 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 800, fontSize: '0.9375rem', color: 'var(--gray-900)' }}>
+                        {sub?.code || 'CLASS'} — {sub?.name || 'Subject'}
+                      </span>
+                      {item.unfinishedSession && (
+                        <span className="badge badge-success">Live / Unfinished Session</span>
+                      )}
+                      {item.isNext && !item.unfinishedSession && (
+                        <span className="badge badge-info">Next Class</span>
+                      )}
+                      {item.isSubstitute && (
+                        <span className="badge" style={{ background: 'var(--purple-100, #f3e8ff)', color: 'var(--purple-700, #7e22ce)' }}>
+                          Substitute
+                        </span>
+                      )}
+                      {item.isExtraClass && (
+                        <span className="badge badge-warning">Extra Class</span>
+                      )}
+                      {item.completedToday && !item.unfinishedSession && (
+                        <span className="badge badge-success">Recorded Today</span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--gray-600)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <span><Clock size={11} style={{ display: 'inline', marginRight: 3 }} />{item.timeLabel}</span>
+                      <span>Sem {item.cls.semester} · Div {item.cls.division}</span>
+                      {item.cls.room && <span><MapPin size={11} style={{ display: 'inline', marginRight: 2 }} />{item.cls.room}</span>}
+                      <span><Users size={11} style={{ display: 'inline', marginRight: 3 }} />{enrolledCount} students</span>
+                      {item.extraTopic && <span>Topic: {item.extraTopic}</span>}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {item.unfinishedSession ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => setIsSessionModalOpen(true)}
+                        >
+                          <QrCode size={13} /> Resume Session
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={endSession}
+                        >
+                          <Square size={13} /> Review &amp; Close
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${isHighlighted ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => {
+                            setSelectedClassForAttendance(item.cls);
+                            setIsQuickAttendanceOpen(true);
+                          }}
+                        >
+                          <Edit3 size={13} /> Take Attendance
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setFaceScannerClass(item.cls);
+                            setIsFaceScannerOpen(true);
+                          }}
+                        >
+                          <Scan size={13} /> Face
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleStartSession(item.cls.id)}
+                        >
+                          <Play size={13} /> QR
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* ══════════════════════════════════════════════

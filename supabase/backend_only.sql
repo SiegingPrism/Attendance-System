@@ -23,6 +23,7 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.audit_logs,
   public.substitutions,
   public.parent_tokens,
-  public.academic_terms
+  public.academic_terms,
+  public.cancelled_lectures
 FROM PUBLIC, anon, authenticated;
 COMMIT;

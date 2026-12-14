@@ -1,7 +1,7 @@
 """Correction requests, leave, announcements, academic calendar, extra classes and warning notices."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import smtplib
 from email.message import EmailMessage
 import secrets
@@ -14,7 +14,7 @@ from ..config import settings
 from ..db import get_setting, new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
 from ..security import hash_token
-from ..services import add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
+from ..services import active_term, add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
 
 router = APIRouter(prefix="/api", tags=["academic"])
 
@@ -462,3 +462,175 @@ def parent_summary(token: str):
         "alerts": alerts,
         "announcements": announcements,
     }
+
+
+_WEEKDAY_TOKENS = (
+    ("mon", "monday"),
+    ("tue", "tuesday"),
+    ("wed", "wednesday"),
+    ("thu", "thursday"),
+    ("fri", "friday"),
+    ("sat", "saturday"),
+    ("sun", "sunday"),
+)
+
+
+def _matches_weekday(day_of_week: str | None, d: date) -> bool:
+    raw = (day_of_week or "").strip().lower()
+    if not raw:
+        return False
+    if raw in ("daily", "today", "everyday", "all"):
+        return True
+    short_tok, full_tok = _WEEKDAY_TOKENS[d.weekday()]
+    return short_tok in raw or full_tok in raw
+
+
+class CancelLectureIn(BaseModel):
+    class_id: str
+    date: str = Field(pattern=DATE)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class FollowUpIn(BaseModel):
+    class_id: str
+    date: str = Field(pattern=DATE)
+    faculty_id: str
+    message: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/admin/missed-sessions")
+def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    span = max(1, min(days, 30))
+    today = date.today()
+    win_end = today.isoformat()
+    win_start = (today - timedelta(days=span - 1)).isoformat()
+
+    with transaction(write=False) as conn:
+        term = active_term(conn)
+        has_terms = conn.execute("SELECT 1 FROM academic_terms LIMIT 1").fetchone() is not None
+        if has_terms and term is None:
+            return {"items": [], "window_start": win_start, "window_end": win_end}
+        if term is not None:
+            win_start = max(win_start, term["start_date"])
+            win_end = min(win_end, term["end_date"])
+        if win_start > win_end:
+            return {"items": [], "window_start": win_start, "window_end": win_end}
+
+        holidays = all_rows(
+            conn,
+            "SELECT start_date, end_date FROM academic_events WHERE affects_attendance = 1 AND end_date >= ? AND start_date <= ?",
+            (win_start, win_end),
+        )
+        cancelled = {
+            (r["class_id"], r["date"])
+            for r in conn.execute(
+                "SELECT class_id, date FROM cancelled_lectures WHERE date BETWEEN ? AND ?",
+                (win_start, win_end),
+            ).fetchall()
+        }
+        sess_rows = all_rows(
+            conn,
+            "SELECT class_id, substr(start_time, 1, 10) AS day, status FROM sessions WHERE substr(start_time, 1, 10) BETWEEN ? AND ?",
+            (win_start, win_end),
+        )
+        subs_map = {
+            (r["class_id"], r["date"]): r["substitute_faculty_id"]
+            for r in conn.execute(
+                "SELECT class_id, date, substitute_faculty_id FROM substitutions WHERE date BETWEEN ? AND ?",
+                (win_start, win_end),
+            ).fetchall()
+        }
+        classes_rows = all_rows(conn, "SELECT * FROM classes")
+        subjects_by_id = {s["id"]: s for s in all_rows(conn, "SELECT id, name, code FROM subjects")}
+        faculty_by_id = {f["id"]: f for f in all_rows(conn, "SELECT id, name, email FROM faculty")}
+
+    closed_keys: set[tuple[str, str]] = set()
+    active_keys: set[tuple[str, str]] = set()
+    for sr in sess_rows:
+        key = (sr["class_id"], sr["day"])
+        if sr["status"] == "CLOSED":
+            closed_keys.add(key)
+        elif sr["status"] == "ACTIVE":
+            active_keys.add(key)
+
+    items: list[dict] = []
+    start_d = date.fromisoformat(win_start)
+    end_d = date.fromisoformat(win_end)
+    cur = end_d
+    while cur >= start_d:
+        d_str = cur.isoformat()
+        if any(h["start_date"] <= d_str <= h["end_date"] for h in holidays):
+            cur -= timedelta(days=1)
+            continue
+        for cls in classes_rows:
+            if not _matches_weekday(cls.get("day_of_week"), cur):
+                continue
+            key = (cls["id"], d_str)
+            if key in cancelled or key in closed_keys:
+                continue
+            sub_fid = subs_map.get(key)
+            assigned_fid = sub_fid or cls.get("faculty_id") or ""
+            fac = faculty_by_id.get(assigned_fid)
+            subj = subjects_by_id.get(cls.get("subject_id") or "")
+            items.append({
+                "class_id": cls["id"],
+                "date": d_str,
+                "subject_name": subj["name"] if subj else "Subject",
+                "subject_code": subj["code"] if subj else "—",
+                "semester": cls["semester"],
+                "division": cls["division"],
+                "schedule_time": cls.get("schedule_time") or "",
+                "room": cls.get("room") or "",
+                "faculty_id": assigned_fid,
+                "faculty_name": fac["name"] if fac else "Unassigned",
+                "faculty_email": fac["email"] if fac else "",
+                "is_substitute": sub_fid is not None,
+                "status": "UNCLOSED" if key in active_keys else "UNRECORDED",
+            })
+        cur -= timedelta(days=1)
+
+    return {"items": items, "window_start": win_start, "window_end": win_end}
+
+
+@router.post("/admin/missed-sessions/cancel")
+def cancel_missed_lecture(body: CancelLectureIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    ts = now_iso()
+    with transaction() as conn:
+        cls = row(conn.execute("SELECT id FROM classes WHERE id = ?", (body.class_id,)).fetchone())
+        if not cls:
+            raise HTTPException(404, "Class not found.")
+        cid = new_id("canc")
+        conn.execute(
+            """INSERT INTO cancelled_lectures(id, class_id, date, reason, cancelled_by, created_at)
+               VALUES (?,?,?,?,?,?)
+               ON CONFLICT(class_id, date) DO UPDATE SET reason = excluded.reason, cancelled_by = excluded.cancelled_by""",
+            (cid, body.class_id, body.date, (body.reason or "").strip() or "Cancelled by admin", actor.user["id"], ts),
+        )
+        log_audit(conn, actor, "LECTURE_CANCELLED", class_id=body.class_id, reason=f"{body.date}: {(body.reason or '').strip() or 'Cancelled'}")
+    return {"ok": True}
+
+
+@router.post("/admin/missed-sessions/follow-up")
+def follow_up_missed_session(body: FollowUpIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN")
+    with transaction() as conn:
+        fac = row(conn.execute("SELECT id, name, email FROM faculty WHERE id = ?", (body.faculty_id,)).fetchone())
+        if not fac:
+            raise HTTPException(404, "Assigned instructor not found.")
+        subj_name = subject_name_for_class(conn, body.class_id)
+        subj_line = f"Follow-up: Unrecorded Attendance for {subj_name} ({body.date})"
+        msg = (body.message or "").strip() or (
+            f"Hi {fac['name']}, attendance for {subj_name} on {body.date} has not been finalized yet. "
+            "Please submit the roll call or contact the academic office if the lecture was cancelled."
+        )
+        log_audit(
+            conn,
+            actor,
+            "MISSED_SESSION_FOLLOWUP",
+            class_id=body.class_id,
+            reason=f"{body.date} -> {fac['name']} ({fac['email']})",
+        )
+    status, _err = deliver_alert(fac["email"], subj_line, msg, student_id=fac["id"], channel="EMAIL")
+    return {"ok": True, "recipient": fac["email"], "faculty_name": fac["name"], "status": status}
