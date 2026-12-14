@@ -747,26 +747,31 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
         if not conn.execute("SELECT 1 FROM classes WHERE id = ?", (body.to_class_id,)).fetchone():
             raise HTTPException(404, "Destination class not found.")
         if body.end_date:
-            # Temporary transfer: record suspension window separately so multiple transfers never overwrite earlier ones.
+            # Temporary transfer: store both suspension and destination periods separately so multiple visits never overwrite earlier ones.
+            ts = now_iso()
             conn.execute(
                 "INSERT INTO enrollment_suspensions(id, student_id, class_id, suspended_from, suspended_to, created_at) VALUES (?,?,?,?,?,?)",
-                (new_id("susp"), student_id, body.from_class_id, body.effective_date, body.end_date, now_iso()),
+                (new_id("susp"), student_id, body.from_class_id, body.effective_date, body.end_date, ts),
+            )
+            conn.execute(
+                "INSERT INTO enrollment_periods(id, student_id, class_id, effective_from, effective_to, created_at) VALUES (?,?,?,?,?,?)",
+                (new_id("ep"), student_id, body.to_class_id, body.effective_date, body.end_date, ts),
             )
         else:
             conn.execute(
                 "UPDATE enrollments SET effective_to = ?, suspended_from = NULL, suspended_to = NULL WHERE student_id = ? AND class_id = ?",
                 (prev_end, student_id, body.from_class_id),
             )
-        conn.execute(
-            """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to, suspended_from, suspended_to)
-               VALUES (?,?,?,?,?,NULL,NULL)
-               ON CONFLICT(student_id, class_id) DO UPDATE SET
-                 effective_from = excluded.effective_from,
-                 effective_to = excluded.effective_to,
-                 suspended_from = NULL,
-                 suspended_to = NULL""",
-            (new_id("enr"), student_id, body.to_class_id, body.effective_date, body.end_date),
-        )
+            conn.execute(
+                """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to, suspended_from, suspended_to)
+                   VALUES (?,?,?,?,?,NULL,NULL)
+                   ON CONFLICT(student_id, class_id) DO UPDATE SET
+                     effective_from = excluded.effective_from,
+                     effective_to = excluded.effective_to,
+                     suspended_from = NULL,
+                     suspended_to = NULL""",
+                (new_id("enr"), student_id, body.to_class_id, body.effective_date, body.end_date),
+            )
         log_audit(
             conn,
             actor,
@@ -825,6 +830,7 @@ BACKUP_TABLES = (
     "academic_terms",
     "lecture_overrides",
     "enrollment_suspensions",
+    "enrollment_periods",
     "settings",
 )
 

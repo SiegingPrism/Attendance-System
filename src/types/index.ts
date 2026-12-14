@@ -157,6 +157,15 @@ export interface EnrollmentSuspension {
   created_at: string;
 }
 
+export interface EnrollmentPeriod {
+  id: string;
+  student_id: string;
+  class_id: string;
+  effective_from: string;
+  effective_to?: string | null;
+  created_at: string;
+}
+
 export interface AttendanceSession {
   id: string;
   class_id: string;

@@ -67,6 +67,7 @@ def get_state(actor: Actor = Depends(current_actor)):
             "faces": lambda c: _faces(c, None),
             "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments"),
             "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions"),
+            "enrollment_periods": lambda c: all_rows(c, "SELECT * FROM enrollment_periods"),
             "sessions": lambda c: [session_out(s) for s in all_rows(c, "SELECT * FROM sessions ORDER BY start_time DESC")],
             "records": lambda c: all_rows(c, "SELECT * FROM records"),
             "correction_requests": lambda c: all_rows(c, "SELECT * FROM correction_requests ORDER BY created_at DESC"),
@@ -81,14 +82,19 @@ def get_state(actor: Actor = Depends(current_actor)):
         own_classes = "SELECT id FROM classes WHERE faculty_id = ?"
         sub_classes = "SELECT class_id FROM substitutions WHERE substitute_faculty_id = ? AND date = ?"
         my_classes = f"{own_classes} UNION {sub_classes}"
-        my_students = f"SELECT student_id FROM enrollments WHERE class_id IN ({my_classes})"
+        my_students = (
+            f"SELECT student_id FROM enrollments WHERE class_id IN ({my_classes}) "
+            f"UNION SELECT student_id FROM enrollment_periods WHERE class_id IN ({my_classes})"
+        )
         fparams = (fid, fid, today)
+        sp_params = (fid, fid, today, fid, fid, today)
         tasks.update({
             "students_raw": lambda c: all_rows(
-                c, f"SELECT * FROM students WHERE id IN ({my_students}) ORDER BY semester, division, roll_number", fparams
+                c, f"SELECT * FROM students WHERE id IN ({my_students}) ORDER BY semester, division, roll_number", sp_params
             ),
             "enrollments": lambda c: all_rows(c, f"SELECT * FROM enrollments WHERE class_id IN ({my_classes})", fparams),
             "enrollment_suspensions": lambda c: all_rows(c, f"SELECT * FROM enrollment_suspensions WHERE class_id IN ({my_classes})", fparams),
+            "enrollment_periods": lambda c: all_rows(c, f"SELECT * FROM enrollment_periods WHERE class_id IN ({my_classes})", fparams),
             "sessions": lambda c: [session_out(s) for s in all_rows(
                 c,
                 f"""SELECT * FROM sessions
@@ -109,7 +115,7 @@ def get_state(actor: Actor = Depends(current_actor)):
             "correction_requests": lambda c: all_rows(
                 c, f"SELECT * FROM correction_requests WHERE class_id IN ({own_classes}) ORDER BY created_at DESC", (fid,)),
             "leave_applications": lambda c: all_rows(
-                c, f"SELECT * FROM leave_applications WHERE student_id IN ({my_students}) ORDER BY applied_at DESC", fparams),
+                c, f"SELECT * FROM leave_applications WHERE student_id IN ({my_students}) ORDER BY applied_at DESC", sp_params),
             "lecture_overrides": lambda c: all_rows(
                 c, f"SELECT * FROM lecture_overrides WHERE class_id IN ({my_classes}) ORDER BY original_date DESC, created_at DESC", fparams),
         })
@@ -120,13 +126,17 @@ def get_state(actor: Actor = Depends(current_actor)):
         students = [student_out(s, faces.get(s["id"]), include_face_detail=True) for s in res["students_raw"]]
     else:  # STUDENT: only their own data
         sid = actor.student["id"]
-        my_classes = "SELECT class_id FROM enrollments WHERE student_id = ?"
+        my_classes = (
+            "SELECT class_id FROM enrollments WHERE student_id = ? "
+            "UNION SELECT class_id FROM enrollment_periods WHERE student_id = ?"
+        )
         tasks.update({
             "faces": lambda c: _faces(c, [sid]),
             "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments WHERE student_id = ?", (sid,)),
             "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions WHERE student_id = ?", (sid,)),
+            "enrollment_periods": lambda c: all_rows(c, "SELECT * FROM enrollment_periods WHERE student_id = ?", (sid,)),
             "sessions": lambda c: [session_out(s) for s in all_rows(
-                c, f"SELECT * FROM sessions WHERE class_id IN ({my_classes}) ORDER BY start_time DESC", (sid,))],
+                c, f"SELECT * FROM sessions WHERE class_id IN ({my_classes}) ORDER BY start_time DESC", (sid, sid))],
             "records": lambda c: all_rows(c, "SELECT * FROM records WHERE student_id = ?", (sid,)),
             "correction_requests": lambda c: all_rows(
                 c, "SELECT * FROM correction_requests WHERE student_id = ? ORDER BY created_at DESC", (sid,)),
@@ -135,7 +145,7 @@ def get_state(actor: Actor = Depends(current_actor)):
             "notifications": lambda c: all_rows(
                 c, "SELECT id, subject, body, channel, created_at FROM notifications WHERE student_id = ? ORDER BY created_at DESC LIMIT 10", (sid,)),
             "lecture_overrides": lambda c: all_rows(
-                c, f"SELECT * FROM lecture_overrides WHERE class_id IN ({my_classes}) ORDER BY original_date DESC, created_at DESC", (sid,)),
+                c, f"SELECT * FROM lecture_overrides WHERE class_id IN ({my_classes}) ORDER BY original_date DESC, created_at DESC", (sid, sid)),
         })
         res = _run_queries(tasks)
         res["users"] = [actor.user]
@@ -168,6 +178,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "students": students,
         "enrollments": res["enrollments"],
         "enrollment_suspensions": res.get("enrollment_suspensions", []),
+        "enrollment_periods": res.get("enrollment_periods", []),
         "sessions": res["sessions"],
         "records": res["records"],
         "correction_requests": res["correction_requests"],

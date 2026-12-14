@@ -26,6 +26,7 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.academic_terms,
   public.cancelled_lectures,
   public.lecture_overrides,
-  public.enrollment_suspensions
+  public.enrollment_suspensions,
+  public.enrollment_periods
 FROM PUBLIC, anon, authenticated;
 COMMIT;

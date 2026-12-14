@@ -19,6 +19,7 @@ import {
   CorrectionRequest,
   Department,
   Enrollment,
+  EnrollmentPeriod,
   EnrollmentSuspension,
   ExtraClassSchedule,
   Faculty,
@@ -58,6 +59,7 @@ interface ServerState {
   classes: CollegeClass[];
   enrollments: Enrollment[];
   enrollment_suspensions?: EnrollmentSuspension[];
+  enrollment_periods?: EnrollmentPeriod[];
   sessions: AttendanceSession[];
   records: AttendanceRecord[];
   correction_requests: CorrectionRequest[];
@@ -141,6 +143,7 @@ interface AttendanceContextType {
   classes: CollegeClass[];
   enrollments: Enrollment[];
   enrollment_suspensions?: EnrollmentSuspension[];
+  enrollment_periods?: EnrollmentPeriod[];
   sessions: AttendanceSession[];
   activeSession: AttendanceSession | null;
   records: AttendanceRecord[];
@@ -1063,33 +1066,37 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const now = new Date();
       const targetDate = onDate || new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
       const suspensions = data?.enrollment_suspensions ?? [];
-      const ids = new Set(
-        enrollments
-          .filter((e) => {
-            if (e.class_id !== classId) return false;
-            if (e.effective_from && e.effective_from > targetDate) return false;
-            if (e.effective_to && e.effective_to < targetDate) return false;
-            if (e.suspended_from && e.suspended_to && e.suspended_from <= targetDate && e.suspended_to >= targetDate) {
-              return false;
-            }
-            if (
-              suspensions.some(
-                (s) =>
-                  s.student_id === e.student_id &&
-                  s.class_id === e.class_id &&
-                  s.suspended_from <= targetDate &&
-                  s.suspended_to >= targetDate
-              )
-            ) {
-              return false;
-            }
-            return true;
-          })
-          .map((e) => e.student_id)
-      );
+      const periods = data?.enrollment_periods ?? [];
+      const ids = new Set<string>();
+      for (const e of enrollments) {
+        if (e.class_id !== classId) continue;
+        if (e.effective_from && e.effective_from > targetDate) continue;
+        if (e.effective_to && e.effective_to < targetDate) continue;
+        if (e.suspended_from && e.suspended_to && e.suspended_from <= targetDate && e.suspended_to >= targetDate) {
+          continue;
+        }
+        if (
+          suspensions.some(
+            (s) =>
+              s.student_id === e.student_id &&
+              s.class_id === e.class_id &&
+              s.suspended_from <= targetDate &&
+              s.suspended_to >= targetDate
+          )
+        ) {
+          continue;
+        }
+        ids.add(e.student_id);
+      }
+      for (const p of periods) {
+        if (p.class_id !== classId) continue;
+        if (p.effective_from > targetDate) continue;
+        if (p.effective_to && p.effective_to < targetDate) continue;
+        ids.add(p.student_id);
+      }
       return students.filter((s) => ids.has(s.id));
     },
-    [enrollments, students, data?.enrollment_suspensions]
+    [enrollments, students, data?.enrollment_suspensions, data?.enrollment_periods]
   );
 
   const getSessionAttendanceMap = useCallback(

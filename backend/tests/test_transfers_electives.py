@@ -207,4 +207,60 @@ def test_historical_manual_correction_and_multiple_temp_transfers(server):
         conn.execute("DELETE FROM records WHERE session_id IN (?, ?)", (hist_sess_id, late_rc.json()["session_id"]))
         conn.execute("DELETE FROM sessions WHERE id IN (?, ?)", (hist_sess_id, late_rc.json()["session_id"]))
         conn.execute("DELETE FROM enrollment_suspensions WHERE student_id = ? AND class_id = ?", (stu_id, from_cls["id"]))
+        conn.execute("DELETE FROM enrollment_periods WHERE student_id = ?", (stu_id,))
         conn.execute("DELETE FROM enrollments WHERE student_id = ? AND class_id IN (?, ?)", (stu_id, to_cls1["id"], to_cls2["id"]))
+
+
+def test_two_temporary_transfers_to_same_destination_class(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    st = admin.get("/api/state").json()
+    stu_id = st["students"][0]["id"]
+    enrolled_ids = {e["class_id"] for e in st["enrollments"] if e["student_id"] == stu_id}
+    from_cls = next(c for c in st["classes"] if c["id"] in enrolled_ids)
+    to_cls = next(c for c in st["classes"] if c["id"] not in enrolled_ids)
+
+    today = date.today()
+    t1_start = (today - timedelta(days=20)).isoformat()
+    t1_end = (today - timedelta(days=15)).isoformat()
+    gap_day = (today - timedelta(days=10)).isoformat()
+    t2_start = (today - timedelta(days=5)).isoformat()
+    t2_end = (today + timedelta(days=5)).isoformat()
+
+    assert admin.post(
+        f"/api/students/{stu_id}/transfer",
+        json={"from_class_id": from_cls["id"], "to_class_id": to_cls["id"], "effective_date": t1_start, "end_date": t1_end},
+    ).status_code == 200
+    assert admin.post(
+        f"/api/students/{stu_id}/transfer",
+        json={"from_class_id": from_cls["id"], "to_class_id": to_cls["id"], "effective_date": t2_start, "end_date": t2_end},
+    ).status_code == 200
+
+    # Late roll call from the first visit still includes stu_id
+    rc1 = admin.post(
+        "/api/roll-call",
+        json={"class_id": to_cls["id"], "date": t1_start, "topic": "Visit 1", "roster": [{"student_id": stu_id, "status": "PRESENT"}], "request_id": f"v1-{new_id('r')}"},
+    )
+    assert rc1.status_code == 200 and rc1.json()["recorded_count"] == 1
+
+    # Gap between visits excludes stu_id from destination class
+    rc_gap = admin.post(
+        "/api/roll-call",
+        json={"class_id": to_cls["id"], "date": gap_day, "topic": "Gap", "roster": [{"student_id": stu_id, "status": "PRESENT"}], "request_id": f"gap-{new_id('r')}"},
+    )
+    assert rc_gap.status_code == 200 and rc_gap.json()["recorded_count"] == 0
+
+    # Second visit includes stu_id
+    rc2 = admin.post(
+        "/api/roll-call",
+        json={"class_id": to_cls["id"], "date": t2_start, "topic": "Visit 2", "roster": [{"student_id": stu_id, "status": "PRESENT"}], "request_id": f"v2-{new_id('r')}"},
+    )
+    assert rc2.status_code == 200 and rc2.json()["recorded_count"] == 1
+
+    # Cleanup
+    sids = [rc1.json()["session_id"], rc_gap.json()["session_id"], rc2.json()["session_id"]]
+    with transaction() as conn:
+        for s in sids:
+            conn.execute("DELETE FROM records WHERE session_id = ?", (s,))
+            conn.execute("DELETE FROM sessions WHERE id = ?", (s,))
+        conn.execute("DELETE FROM enrollment_suspensions WHERE student_id = ? AND class_id = ?", (stu_id, from_cls["id"]))
+        conn.execute("DELETE FROM enrollment_periods WHERE student_id = ? AND class_id = ?", (stu_id, to_cls["id"]))

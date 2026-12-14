@@ -74,7 +74,7 @@ def enroll_cohort_in_class(conn: sqlite3.Connection, cls: dict[str, Any]) -> int
 
 def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str, *, on_date: str | None = None) -> bool:
     check_date = on_date or now_iso()[:10]
-    return conn.execute(
+    in_base = conn.execute(
         """SELECT 1 FROM enrollments e
            WHERE e.student_id = ? AND e.class_id = ?
              AND (e.effective_from IS NULL OR e.effective_from <= ?)
@@ -87,11 +87,20 @@ def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str, *, on_
              )""",
         (student_id, class_id, check_date, check_date, check_date, check_date, check_date, check_date),
     ).fetchone() is not None
+    if in_base:
+        return True
+    return conn.execute(
+        """SELECT 1 FROM enrollment_periods
+           WHERE student_id = ? AND class_id = ?
+             AND effective_from <= ?
+             AND (effective_to IS NULL OR effective_to >= ?)""",
+        (student_id, class_id, check_date, check_date),
+    ).fetchone() is not None
 
 
 def enrolled_student_ids(conn: sqlite3.Connection, class_id: str, *, on_date: str | None = None) -> list[str]:
     check_date = on_date or now_iso()[:10]
-    return [
+    base_ids = [
         r[0]
         for r in conn.execute(
             """SELECT e.student_id FROM enrollments e
@@ -107,6 +116,17 @@ def enrolled_student_ids(conn: sqlite3.Connection, class_id: str, *, on_date: st
             (class_id, check_date, check_date, check_date, check_date, check_date, check_date),
         )
     ]
+    period_ids = [
+        r[0]
+        for r in conn.execute(
+            """SELECT student_id FROM enrollment_periods
+               WHERE class_id = ?
+                 AND effective_from <= ?
+                 AND (effective_to IS NULL OR effective_to >= ?)""",
+            (class_id, check_date, check_date),
+        )
+    ]
+    return list(dict.fromkeys([*base_ids, *period_ids]))
 
 
 # ── Leave ────────────────────────────────────────────────────────────────────
