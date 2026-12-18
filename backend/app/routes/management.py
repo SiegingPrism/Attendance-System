@@ -170,7 +170,8 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                     "UPDATE students SET name = ?, semester = ?, division = ?, department_id = COALESCE(?, department_id) WHERE id = ?",
                     (item.name.strip(), item.semester, item.division.strip().upper(), item.department_id, existing["id"]),
                 )
-                conn.execute("UPDATE users SET name = ? WHERE id = ?", (item.name.strip(), existing["user_id"]))
+                if not _is_shared_account(conn, existing["user_id"]):
+                    conn.execute("UPDATE users SET name = ? WHERE id = ?", (item.name.strip(), existing["user_id"]))
                 existing.update(semester=item.semester, division=item.division.strip().upper())
                 enroll_student_in_cohort(conn, existing)
                 updated += 1
@@ -179,6 +180,14 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                 added.append({"name": stu["name"], "enrollment_number": stu["enrollment_number"],
                               "email": stu["email"], "temp_password": pw})
     return {"added": len(added), "updated": updated, "credentials": added}
+
+
+def _is_shared_account(conn, user_id: str) -> bool:
+    count = conn.execute(
+        "SELECT COUNT(DISTINCT institution_id) FROM institution_memberships WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()[0]
+    return count > 1
 
 
 def _remove_institution_user_access(conn, user_id: str, institution_id: str) -> None:
@@ -191,19 +200,34 @@ def _remove_institution_user_access(conn, user_id: str, institution_id: str) -> 
         "DELETE FROM auth_tokens WHERE user_id = ? AND active_institution_id = ?",
         (user_id, institution_id),
     )
-    remaining = row(
+    active_remaining = row(
         conn.execute(
-            "SELECT institution_id, role, custom_role_id FROM institution_memberships WHERE user_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1",
+            """SELECT m.id, m.institution_id, m.role, m.custom_role_id
+               FROM institution_memberships m
+               JOIN institutions i ON i.id = m.institution_id
+               WHERE m.user_id = ? AND m.status = 'ACTIVE' AND i.status = 'ACTIVE'
+               ORDER BY m.is_default DESC, m.created_at ASC
+               LIMIT 1""",
             (user_id,),
         ).fetchone()
     )
-    if not remaining:
-        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    else:
+    if active_remaining:
+        conn.execute("UPDATE institution_memberships SET is_default = 0 WHERE user_id = ?", (user_id,))
+        conn.execute("UPDATE institution_memberships SET is_default = 1 WHERE id = ?", (active_remaining["id"],))
         conn.execute(
             "UPDATE users SET institution_id = ?, role = ?, custom_role_id = ? WHERE id = ? AND institution_id = ?",
-            (remaining["institution_id"], remaining["role"], remaining.get("custom_role_id"), user_id, institution_id),
+            (active_remaining["institution_id"], active_remaining["role"], active_remaining.get("custom_role_id"), user_id, institution_id),
         )
+    else:
+        any_remaining = conn.execute(
+            "SELECT COUNT(*) FROM institution_memberships WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()[0]
+        if any_remaining == 0:
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        else:
+            conn.execute("UPDATE institution_memberships SET is_default = 0 WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM auth_tokens WHERE user_id = ?", (user_id,))
 
 
 @router.delete("/students/{student_id}")
@@ -379,13 +403,16 @@ def update_faculty(faculty_id: str, body: FacultyPatch, actor: Actor = Depends(c
             raise HTTPException(404, "Faculty not found.")
         if "email" in changes:
             changes["email"] = str(changes["email"])
-            if conn.execute("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE AND id != ?",
-                            (changes["email"], fac["user_id"])).fetchone():
-                raise HTTPException(409, "That email is already registered.")
+            if not _is_shared_account(conn, fac["user_id"]):
+                if conn.execute(
+                    "SELECT 1 FROM users WHERE email = ? COLLATE NOCASE AND institution_id = ? AND id != ?",
+                    (changes["email"], actor.institution_id, fac["user_id"]),
+                ).fetchone():
+                    raise HTTPException(409, "That email is already registered.")
         if changes:
             sets = ", ".join(f"{k} = ?" for k in changes)
             conn.execute(f"UPDATE faculty SET {sets} WHERE id = ?", (*changes.values(), faculty_id))
-            if "name" in changes or "email" in changes:
+            if ("name" in changes or "email" in changes) and not _is_shared_account(conn, fac["user_id"]):
                 conn.execute("UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email) WHERE id = ?",
                              (changes.get("name"), changes.get("email"), fac["user_id"]))
     return {"ok": True}
@@ -740,7 +767,7 @@ def update_settings(body: SettingsIn, actor: Actor = Depends(current_actor)):
 @router.post("/admin/reset-demo")
 def reset_demo(actor: Actor = Depends(current_actor)):
     """Wipe everything and reload the demo data set (signs everyone out)."""
-    require_roles(actor, "ADMIN")
+    require_roles(actor, "SUPER_ADMIN")
     with transaction() as conn:
         if settings.production:
             raise HTTPException(403, "Demo reset is disabled in production")

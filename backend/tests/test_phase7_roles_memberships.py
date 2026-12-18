@@ -260,3 +260,91 @@ def test_professor_two_colleges_independent_employee_ids(server):
     stu2_id = next(s["id"] for s in a2.get("/api/state").json()["students"] if s["email"] == "stu.shared@dual.edu")
     assert a2.delete(f"/api/students/{stu2_id}").status_code == 200
     assert a1.post(f"/api/students/{stu1_id}/reset-password").status_code == 200
+
+
+def test_phase7_3_shared_identity_suspended_reassignment_and_reset_demo(server):
+    from app.db import connect
+
+    sa = TestClient(app)
+    assert sa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    # Regular institution admin cannot wipe global demo database
+    default_admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    assert default_admin.post("/api/admin/reset-demo").status_code == 403
+
+    # Create two active institutions (ID1, ID2) and one suspended institution (ID3)
+    def _make_inst(name, code, admin_email):
+        res = sa.post(
+            "/api/super-admin/institutions",
+            json={
+                "name": name,
+                "code": code,
+                "institution_type": "COLLEGE",
+                "admin_name": f"Admin {code}",
+                "admin_email": admin_email,
+                "admin_password": "inst-admin-password-1",
+            },
+        )
+        assert res.status_code == 200, res.text
+        c = TestClient(app)
+        assert c.post(
+            "/api/auth/login",
+            json={"identifier": admin_email, "password": "inst-admin-password-1", "role": "ADMIN", "institution_code": code},
+        ).status_code == 200
+        return res.json()["institution"]["id"], c
+
+    i1, a1 = _make_inst("Identity College 1", "IDC1", "admin@idc1.edu")
+    i2, a2 = _make_inst("Identity College 2", "IDC2", "admin@idc2.edu")
+
+    # 1. Shared faculty identity update does not mutate global users row
+    fac = a1.post(
+        "/api/faculty",
+        json={"name": "Dr. Original", "email": "dr.orig@shared.edu", "employee_id": "EMP-ID-1", "department_id": "dept-1"},
+    )
+    assert fac.status_code == 200, fac.text
+    f1_id = fac.json()["faculty"]["id"]
+    uid = fac.json()["faculty"]["user_id"]
+    assert a2.post("/api/memberships", json={"email": "dr.orig@shared.edu", "role": "FACULTY", "employee_id": "EMP-ID-2"}).status_code == 200
+
+    assert a1.patch(f"/api/faculty/{f1_id}", json={"name": "Dr. Local Alias", "email": "local.alias@idc1.edu"}).status_code == 200
+    with connect() as conn:
+        u_row = conn.execute("SELECT name, email FROM users WHERE id = ?", (uid,)).fetchone()
+        assert u_row["name"] == "Dr. Original"
+        assert u_row["email"] == "dr.orig@shared.edu"
+
+    # 2. Shared student CSV import does not mutate global users.name
+    stu = a1.post(
+        "/api/students",
+        json={"name": "Shared Student Orig", "roll_number": "12", "enrollment_number": "SH-ID-12", "email": "stu.id@shared.edu", "semester": 2, "division": "A"},
+    )
+    assert stu.status_code == 200, stu.text
+    s_uid = stu.json()["student"]["user_id"]
+    assert a2.post("/api/memberships", json={"email": "stu.id@shared.edu", "role": "STUDENT"}).status_code == 200
+    imp = a1.post(
+        "/api/students/import",
+        json={"students": [{"name": "Local Student Name", "roll_number": "12", "enrollment_number": "SH-ID-12", "semester": 2, "division": "A"}]},
+    )
+    assert imp.status_code == 200, imp.text
+    with connect() as conn:
+        su_row = conn.execute("SELECT name FROM users WHERE id = ?", (s_uid,)).fetchone()
+        assert su_row["name"] == "Shared Student Orig"
+
+    # 3. Suspended membership is never promoted to is_default on removal of home institution
+    with connect() as conn:
+        conn.execute(
+            "UPDATE institution_memberships SET status = 'SUSPENDED', is_default = 0 WHERE user_id = ? AND institution_id = ?",
+            (uid, i2),
+        )
+    assert a1.delete(f"/api/faculty/{f1_id}").status_code == 200
+    with connect() as conn:
+        still_exists = conn.execute("SELECT id FROM users WHERE id = ?", (uid,)).fetchone()
+        assert still_exists is not None
+        mem2 = conn.execute(
+            "SELECT status, is_default FROM institution_memberships WHERE user_id = ? AND institution_id = ?",
+            (uid, i2),
+        ).fetchone()
+        assert mem2["status"] == "SUSPENDED"
+        assert mem2["is_default"] == 0
