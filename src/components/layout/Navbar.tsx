@@ -110,6 +110,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
                     ADMIN
                   </span>
                 )}
+                {currentRole === 'SUPER_ADMIN' && (
+                  <span style={{ fontSize: '0.65rem', background: '#fef3c7', color: '#b45309', padding: '1px 6px', borderRadius: '4px', border: '1px solid #fde68a', fontWeight: 700 }}>
+                    SUPER ADMIN
+                  </span>
+                )}
               </div>
             </div>
           </div>

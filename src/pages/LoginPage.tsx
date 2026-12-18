@@ -19,6 +19,7 @@ interface LoginPageProps {
 export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   const { login } = useAttendance();
   const [selectedRole, setSelectedRole] = useState<UserRole>('STUDENT');
+  const [institutionCode, setInstitutionCode] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showHelp, setShowHelp] = useState(false);
@@ -42,8 +43,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
     setErrorMsg('');
     setIsLoading(true);
     try {
-      await login(id.trim(), pw, role);
-      onNavigate(role);
+      const signedInRole = await login(id.trim(), pw, role, institutionCode.trim() || undefined);
+      onNavigate(signedInRole);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -292,6 +293,39 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
         {/* Credential Form */}
         <form onSubmit={handleLoginSubmit}>
           {/* Identifier Input */}
+          <div style={{ marginBottom: '1rem' }}>
+            <label
+              htmlFor="institution-code"
+              style={{
+                display: 'block',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                color: '#cbd5e1',
+                marginBottom: '0.4rem',
+              }}
+            >
+              Institution Code <span style={{ color: '#64748b', fontWeight: 400 }}>(optional)</span>
+            </label>
+            <input
+              type="text"
+              id="institution-code"
+              value={institutionCode}
+              onChange={(e) => setInstitutionCode(e.target.value.toUpperCase())}
+              placeholder="e.g. DEMO"
+              style={{
+                width: '100%',
+                padding: '0.625rem 0.875rem',
+                background: 'rgba(15, 23, 42, 0.7)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: '8px',
+                color: '#ffffff',
+                fontSize: '0.875rem',
+                outline: 'none',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+
           <div style={{ marginBottom: '1.25rem' }}>
             <label htmlFor="identifier"
               style={{
@@ -610,56 +644,100 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
           )}
 
           {SHOW_DEMO_LOGINS && selectedRole === 'ADMIN' && (
-            <button
-              type="button"
-              onClick={() => handleQuickDemoLogin('ADMIN', 'dean.academics@college.edu', 'admin2026')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '0.75rem 1rem',
-                borderRadius: '8px',
-                background: 'rgba(255, 255, 255, 0.04)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                color: '#ffffff',
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'all 0.12s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = 'rgba(217, 119, 6, 0.15)';
-                e.currentTarget.style.borderColor = 'rgba(217, 119, 6, 0.4)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-                <div
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: '50%',
-                    background: '#d97706',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.8125rem',
-                    fontWeight: 700,
-                  }}
-                >
-                  DK
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('ADMIN', 'dean.academics@college.edu', 'admin2026')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '8px',
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  color: '#ffffff',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'all 0.12s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'rgba(217, 119, 6, 0.15)';
+                  e.currentTarget.style.borderColor = 'rgba(217, 119, 6, 0.4)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
+                  e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                  <div
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: '50%',
+                      background: '#d97706',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '0.8125rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    DK
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Dr. S. K. Kulkarni</div>
+                    <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>Dean Academics &amp; Institutional Administrator</div>
+                  </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Dr. S. K. Kulkarni</div>
-                  <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>Dean Academics &amp; Institutional Administrator</div>
+                <span style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 600 }}>
+                  Instant Access →
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('ADMIN', 'superadmin@attendpulse.io', 'superadmin2026')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '8px',
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  color: '#ffffff',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'all 0.12s ease',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                  <div
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: '50%',
+                      background: '#7c3aed',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '0.8125rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    SA
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Platform Super Admin</div>
+                    <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>Multi-Institution SaaS Control Plane</div>
+                  </div>
                 </div>
-              </div>
-              <span style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 600 }}>
-                Instant Access →
-              </span>
-            </button>
+                <span style={{ fontSize: '0.75rem', color: '#a78bfa', fontWeight: 600 }}>
+                  Super Admin →
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>

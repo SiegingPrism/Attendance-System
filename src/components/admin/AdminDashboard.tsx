@@ -25,6 +25,7 @@ import { AdminClassTimetableModal } from './AdminClassTimetableModal';
 import { ManageSubjectsModal } from './ManageSubjectsModal';
 import { ManageStudentEnrollmentsModal } from './ManageStudentEnrollmentsModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
+import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -32,7 +33,9 @@ export const AdminDashboard: React.FC = () => {
     addAnnouncement, minAttendanceThreshold, setMinAttendanceThreshold, resetStudentPassword,
     removeStudent, removeFaculty, removeClass, departments,
     academicTerms, activeTerm, createTerm, updateTerm, closeTerm, activateTerm,
+    currentInstitution,
   } = useAttendance();
+  const terms = getTerminology(currentInstitution?.institution_type);
 
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -403,9 +406,9 @@ export const AdminDashboard: React.FC = () => {
       ══════════════════════════════════════════ */}
       <div className="grid-4" style={{ marginBottom: '1.25rem' }}>
         {[
-          { label: 'Enrolled Students', value: students.length,   sub: 'Computer Engineering',     accent: 'var(--blue-600)',  bg: 'var(--blue-50)',  bdr: 'var(--blue-100)' },
-          { label: 'Faculty Members',   value: facultyList.length, sub: 'Active staff',             accent: 'var(--gray-800)', bg: 'var(--gray-50)', bdr: 'var(--gray-200)' },
-          { label: 'College Avg.',      value: `${collegeAvg}%`,  sub: '5 core subjects tracked',  accent: collegeAvg >= 75 ? 'var(--green-600)' : 'var(--amber-600)', bg: collegeAvg >= 75 ? 'var(--green-50)' : 'var(--amber-50)', bdr: collegeAvg >= 75 ? 'var(--green-200)' : 'var(--amber-200)' },
+          { label: 'Enrolled Students', value: students.length,   sub: currentInstitution?.name ?? 'Active Workspace', accent: 'var(--blue-600)',  bg: 'var(--blue-50)',  bdr: 'var(--blue-100)' },
+          { label: terms.teacherLabelPlural, value: facultyList.length, sub: 'Active staff',             accent: 'var(--gray-800)', bg: 'var(--gray-50)', bdr: 'var(--gray-200)' },
+          { label: `${terms.institutionLabel} Avg.`, value: `${collegeAvg}%`,  sub: `${subjects.length} subjects tracked`,  accent: collegeAvg >= 75 ? 'var(--green-600)' : 'var(--amber-600)', bg: collegeAvg >= 75 ? 'var(--green-50)' : 'var(--amber-50)', bdr: collegeAvg >= 75 ? 'var(--green-200)' : 'var(--amber-200)' },
           { label: 'Defaulters (<75%)', value: defaulters,         sub: 'exam eligibility at risk', accent: defaulters > 0 ? 'var(--red-600)' : 'var(--green-600)', bg: defaulters > 0 ? 'var(--red-50)' : 'var(--green-50)', bdr: defaulters > 0 ? 'var(--red-200)' : 'var(--green-200)' },
         ].map((k, i) => (
           <div key={i} style={{ background: k.bg, border: `1px solid ${k.bdr}`, borderRadius: 'var(--r-lg)', padding: '1.125rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
@@ -425,9 +428,9 @@ export const AdminDashboard: React.FC = () => {
           {([
             { id: 'REPORTS',  label: 'Attendance Reports', Icon: FileSpreadsheet },
             { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap  },
-            { id: 'FACULTY',  label: 'Faculty',            Icon: Users          },
+            { id: 'FACULTY',  label: terms.teacherLabelPlural, Icon: Users          },
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar       },
-            { id: 'TERMS',    label: 'Academic Terms',     Icon: Calendar       },
+            { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`,     Icon: Calendar       },
             { id: 'AUDIT',    label: 'Audit Logs',         Icon: History        },
             { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings       },
           ] as const).map(({ id, label, Icon }) => (

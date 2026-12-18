@@ -128,7 +128,8 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
         acting_faculty_id = actor.faculty["id"] if (actor.role == "FACULTY" and actor.faculty) else cls["faculty_id"]
         # One live session per acting instructor: close only their own previous active sessions.
         for old in conn.execute(
-            "SELECT * FROM sessions WHERE status = 'ACTIVE' AND faculty_id = ?", (acting_faculty_id,)
+            "SELECT * FROM sessions WHERE status = 'ACTIVE' AND faculty_id = ? AND institution_id = ?",
+            (acting_faculty_id, actor.institution_id),
         ).fetchall():
             close_session(conn, dict(old), pending_alerts=pending_alerts)
         start_ts = now_iso()
@@ -139,13 +140,14 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
             "latitude": body.latitude if body.require_location else None,
             "longitude": body.longitude if body.require_location else None,
             "radius_m": (body.radius_m or settings.default_geofence_m) if body.require_location else None,
-            "term_id": resolve_term_id_for_date(conn, start_ts[:10]),
+            "term_id": resolve_term_id_for_date(conn, start_ts[:10], actor.institution_id),
+            "institution_id": actor.institution_id,
         }
         conn.execute(
             """INSERT INTO sessions
-               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id)
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id, institution_id)
                VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id)""",
+               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
             sess,
         )
     if pending_alerts:
@@ -322,11 +324,12 @@ def enroll_face(student_id: str, body: FaceEnrollIn, actor: Actor = Depends(curr
         existing = row(conn.execute("SELECT photo_url FROM face_profiles WHERE student_id = ?", (student_id,)).fetchone())
         photo = body.photo or (existing or {}).get("photo_url")
         conn.execute(
-            """INSERT INTO face_profiles(student_id, enrolled_at, enrolled_by, photo_url, descriptors) VALUES (?,?,?,?,?)
+            """INSERT INTO face_profiles(student_id, enrolled_at, enrolled_by, photo_url, descriptors, institution_id) VALUES (?,?,?,?,?,?)
                ON CONFLICT(student_id) DO UPDATE SET enrolled_at = excluded.enrolled_at,
-               enrolled_by = excluded.enrolled_by, photo_url = excluded.photo_url, descriptors = excluded.descriptors""",
+               enrolled_by = excluded.enrolled_by, photo_url = excluded.photo_url, descriptors = excluded.descriptors,
+               institution_id = excluded.institution_id""",
             (student_id, now_iso(), actor.user["id"], photo,
-             json.dumps([[round(float(x), 6) for x in d] for d in samples])),
+             json.dumps([[round(float(x), 6) for x in d] for d in samples]), actor.institution_id),
         )
         if body.photo:
             conn.execute("UPDATE students SET avatar = ? WHERE id = ?", (body.photo, student_id))
@@ -382,14 +385,15 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
             "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,
-            "term_id": resolve_term_id_for_date(conn, body.date),
+            "term_id": resolve_term_id_for_date(conn, body.date, actor.institution_id),
+            "institution_id": actor.institution_id,
         }
         sess["end_time"] = sess["start_time"]
         conn.execute(
             """INSERT INTO sessions
-               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id)
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id, institution_id)
                VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id)""",
+               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
             sess,
         )
         count = 0
@@ -413,6 +417,7 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
                 entry.status,
                 None,
                 ts,
+                actor.institution_id,
             ))
             count += 1
         # Anyone enrolled but missing from the roster is absent (or excused on leave).
@@ -432,12 +437,13 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
                 st,
                 "Omitted from roll-call roster",
                 ts,
+                actor.institution_id,
             ))
         if audit_rows:
             conn.executemany(
                 """INSERT INTO audit_logs
-                   (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at, institution_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 audit_rows,
             )
         log_audit(conn, actor, "ROLL_CALL", session_id=sess["id"], class_id=cls["id"], reason=f"recorded={count}, omitted={len(omitted)}")

@@ -6,9 +6,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from ..db import get_setting, now_iso, rows, transaction, use_postgres
+from ..db import now_iso, rows, transaction, use_postgres
 from ..deps import Actor, current_actor
-from ..services import all_rows, bools, session_out, student_out
+from ..services import all_rows, bools, get_institution_threshold, session_out, student_out
 
 router = APIRouter(prefix="/api", tags=["state"])
 
@@ -47,32 +47,33 @@ def _run_queries(tasks: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("/state")
 def get_state(actor: Actor = Depends(current_actor)):
+    inst = actor.institution_id
     tasks: dict[str, Any] = {
-        "departments": lambda c: all_rows(c, "SELECT * FROM departments ORDER BY name"),
-        "subjects": lambda c: all_rows(c, "SELECT * FROM subjects ORDER BY code"),
-        "faculty": lambda c: all_rows(c, "SELECT * FROM faculty ORDER BY name"),
-        "classes": lambda c: all_rows(c, "SELECT * FROM classes"),
-        "academic_events": lambda c: bools(all_rows(c, "SELECT * FROM academic_events ORDER BY start_date"), "affects_attendance"),
-        "academic_terms": lambda c: all_rows(c, "SELECT * FROM academic_terms ORDER BY start_date DESC, created_at DESC"),
-        "extra_classes": lambda c: bools(all_rows(c, "SELECT * FROM extra_classes ORDER BY date"), "is_conducted"),
-        "substitutions": lambda c: all_rows(c, "SELECT * FROM substitutions ORDER BY date DESC, created_at DESC"),
-        "announcements": lambda c: all_rows(c, "SELECT * FROM announcements ORDER BY date DESC, id DESC"),
-        "min_threshold": lambda c: get_setting(c, "min_attendance_threshold", 0.75),
+        "departments": lambda c: all_rows(c, "SELECT * FROM departments WHERE institution_id = ? ORDER BY name", (inst,)),
+        "subjects": lambda c: all_rows(c, "SELECT * FROM subjects WHERE institution_id = ? ORDER BY code", (inst,)),
+        "faculty": lambda c: all_rows(c, "SELECT * FROM faculty WHERE institution_id = ? ORDER BY name", (inst,)),
+        "classes": lambda c: all_rows(c, "SELECT * FROM classes WHERE institution_id = ?", (inst,)),
+        "academic_events": lambda c: bools(all_rows(c, "SELECT * FROM academic_events WHERE institution_id = ? ORDER BY start_date", (inst,)), "affects_attendance"),
+        "academic_terms": lambda c: all_rows(c, "SELECT * FROM academic_terms WHERE institution_id = ? ORDER BY start_date DESC, created_at DESC", (inst,)),
+        "extra_classes": lambda c: bools(all_rows(c, "SELECT * FROM extra_classes WHERE institution_id = ? ORDER BY date", (inst,)), "is_conducted"),
+        "substitutions": lambda c: all_rows(c, "SELECT * FROM substitutions WHERE institution_id = ? ORDER BY date DESC, created_at DESC", (inst,)),
+        "announcements": lambda c: all_rows(c, "SELECT * FROM announcements WHERE institution_id = ? ORDER BY date DESC, id DESC", (inst,)),
+        "min_threshold": lambda c: get_institution_threshold(c, inst),
     }
 
-    if actor.is_admin:
+    if actor.is_admin or actor.is_super_admin:
         tasks.update({
-            "users": lambda c: all_rows(c, f"SELECT {USER_COLS} FROM users ORDER BY role, name"),
-            "students_raw": lambda c: all_rows(c, "SELECT * FROM students ORDER BY semester, division, roll_number"),
+            "users": lambda c: all_rows(c, f"SELECT {USER_COLS} FROM users WHERE institution_id = ? ORDER BY role, name", (inst,)),
+            "students_raw": lambda c: all_rows(c, "SELECT * FROM students WHERE institution_id = ? ORDER BY semester, division, roll_number", (inst,)),
             "faces": lambda c: _faces(c, None),
-            "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments"),
-            "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions"),
-            "enrollment_periods": lambda c: all_rows(c, "SELECT * FROM enrollment_periods"),
-            "sessions": lambda c: [session_out(s) for s in all_rows(c, "SELECT * FROM sessions ORDER BY start_time DESC")],
-            "records": lambda c: all_rows(c, "SELECT * FROM records"),
-            "correction_requests": lambda c: all_rows(c, "SELECT * FROM correction_requests ORDER BY created_at DESC"),
-            "leave_applications": lambda c: all_rows(c, "SELECT * FROM leave_applications ORDER BY applied_at DESC"),
-            "lecture_overrides": lambda c: all_rows(c, "SELECT * FROM lecture_overrides ORDER BY original_date DESC, created_at DESC"),
+            "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments WHERE institution_id = ?", (inst,)),
+            "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions WHERE institution_id = ?", (inst,)),
+            "enrollment_periods": lambda c: all_rows(c, "SELECT * FROM enrollment_periods WHERE institution_id = ?", (inst,)),
+            "sessions": lambda c: [session_out(s) for s in all_rows(c, "SELECT * FROM sessions WHERE institution_id = ? ORDER BY start_time DESC", (inst,))],
+            "records": lambda c: all_rows(c, "SELECT * FROM records WHERE institution_id = ?", (inst,)),
+            "correction_requests": lambda c: all_rows(c, "SELECT * FROM correction_requests WHERE institution_id = ? ORDER BY created_at DESC", (inst,)),
+            "leave_applications": lambda c: all_rows(c, "SELECT * FROM leave_applications WHERE institution_id = ? ORDER BY applied_at DESC", (inst,)),
+            "lecture_overrides": lambda c: all_rows(c, "SELECT * FROM lecture_overrides WHERE institution_id = ? ORDER BY original_date DESC, created_at DESC", (inst,)),
         })
         res = _run_queries(tasks)
         students = [student_out(s, res["faces"].get(s["id"]), include_face_detail=True) for s in res["students_raw"]]
@@ -162,7 +163,9 @@ def get_state(actor: Actor = Depends(current_actor)):
             "user": actor.user,
             "student_id": actor.student["id"] if actor.student else None,
             "faculty_id": actor.faculty["id"] if actor.faculty else None,
+            "institution": actor.institution,
         },
+        "institution": actor.institution,
         "departments": res["departments"],
         "subjects": res["subjects"],
         "faculty": res["faculty"],

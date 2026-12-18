@@ -3,6 +3,7 @@
 BEGIN;
 REVOKE ALL PRIVILEGES ON TABLE
   public.users,
+  public.institutions,
   public.auth_tokens,
   public.departments,
   public.subjects,

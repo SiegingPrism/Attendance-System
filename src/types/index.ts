@@ -1,4 +1,19 @@
-export type UserRole = 'STUDENT' | 'FACULTY' | 'ADMIN';
+export type UserRole = 'STUDENT' | 'FACULTY' | 'ADMIN' | 'SUPER_ADMIN';
+export type InstitutionType = 'SCHOOL' | 'COLLEGE';
+export type InstitutionStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED';
+
+export interface Institution {
+  id: string;
+  name: string;
+  code: string;
+  institution_type: InstitutionType;
+  status: InstitutionStatus;
+  plan?: string;
+  address?: string;
+  primary_color?: string;
+  min_attendance_threshold?: number;
+  created_at?: string;
+}
 
 export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED';
 
@@ -16,6 +31,7 @@ export interface User {
   avatar?: string | null;
   created_at: string;
   must_change_password?: boolean;
+  institution_id?: string;
 }
 
 export interface Department {

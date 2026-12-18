@@ -11,10 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..config import settings
-from ..db import get_setting, new_id, now_iso, row, rows, transaction
+from ..db import DEFAULT_INSTITUTION_ID, new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
 from ..security import hash_token
-from ..services import active_term, add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
+from ..services import active_term, add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_institution_threshold, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
 
 router = APIRouter(prefix="/api", tags=["academic"])
 
@@ -61,12 +61,13 @@ def submit_correction(body: CorrectionIn, actor: Actor = Depends(current_actor))
             "created_at": now_iso(),
             "original_status": rec["status"] if rec else "ABSENT",
             "audit_log_id": None,
+            "institution_id": actor.institution_id,
         }
         conn.execute(
             """INSERT INTO correction_requests
-               (id, student_id, student_name, roll_number, session_id, class_id, subject_name, date, reason, status, faculty_comment, reviewed_by, created_at, original_status, audit_log_id)
+               (id, student_id, student_name, roll_number, session_id, class_id, subject_name, date, reason, status, faculty_comment, reviewed_by, created_at, original_status, audit_log_id, institution_id)
                VALUES (:id, :student_id, :student_name, :roll_number, :session_id,
-               :class_id, :subject_name, :date, :reason, :status, :faculty_comment, :reviewed_by, :created_at, :original_status, :audit_log_id)""",
+               :class_id, :subject_name, :date, :reason, :status, :faculty_comment, :reviewed_by, :created_at, :original_status, :audit_log_id, :institution_id)""",
             req,
         )
     return req
@@ -140,11 +141,14 @@ def apply_leave(body: LeaveIn, actor: Actor = Depends(current_actor)):
         "leave_type": body.leave_type, "start_date": body.start_date, "end_date": body.end_date,
         "reason": body.reason.strip(), "document_name": body.document_name, "status": "PENDING",
         "faculty_comment": None, "reviewed_by": None, "applied_at": now_iso(),
+        "institution_id": actor.institution_id,
     }
     with transaction() as conn:
         conn.execute(
-            """INSERT INTO leave_applications VALUES (:id, :student_id, :student_name, :roll_number, :leave_type,
-               :start_date, :end_date, :reason, :document_name, :status, :faculty_comment, :reviewed_by, :applied_at)""",
+            """INSERT INTO leave_applications
+               (id, student_id, student_name, roll_number, leave_type, start_date, end_date, reason, document_name, status, faculty_comment, reviewed_by, applied_at, institution_id)
+               VALUES (:id, :student_id, :student_name, :roll_number, :leave_type,
+               :start_date, :end_date, :reason, :document_name, :status, :faculty_comment, :reviewed_by, :applied_at, :institution_id)""",
             leave,
         )
     return leave
@@ -181,7 +185,7 @@ class AnnouncementIn(BaseModel):
 def post_announcement(body: AnnouncementIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction() as conn:
-        return add_announcement(conn, body.title.strip(), body.content.strip(), body.category, actor.user["name"])
+        return add_announcement(conn, body.title.strip(), body.content.strip(), body.category, actor.user["name"], actor.institution_id)
 
 
 # ── Academic calendar ────────────────────────────────────────────────────────
@@ -202,11 +206,13 @@ def add_event(body: EventIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     if body.end_date < body.start_date:
         raise HTTPException(400, "End date is before start date.")
-    ev = {**body.model_dump(), "id": new_id("ev"), "created_by": body.created_by or actor.user["name"]}
+    ev = {**body.model_dump(), "id": new_id("ev"), "created_by": body.created_by or actor.user["name"], "institution_id": actor.institution_id}
     with transaction() as conn:
         conn.execute(
-            """INSERT INTO academic_events VALUES (:id, :title, :description, :start_date, :end_date, :type,
-               :affects_attendance, :created_by)""",
+            """INSERT INTO academic_events
+               (id, title, description, start_date, end_date, type, affects_attendance, created_by, institution_id)
+               VALUES (:id, :title, :description, :start_date, :end_date, :type,
+               :affects_attendance, :created_by, :institution_id)""",
             {**ev, "affects_attendance": int(ev["affects_attendance"])},
         )
         span = body.start_date if body.start_date == body.end_date else f"{body.start_date} to {body.end_date}"
@@ -214,7 +220,7 @@ def add_event(body: EventIn, actor: Actor = Depends(current_actor)):
             conn, f"Academic Calendar: {body.title}",
             f'"{body.title}" ({span}) has been added to the college calendar.'
             + (" Classes are suspended." if body.affects_attendance else ""),
-            "ACADEMIC", actor.user["name"],
+            "ACADEMIC", actor.user["name"], actor.institution_id,
         )
     return ev
 
@@ -223,7 +229,7 @@ def add_event(body: EventIn, actor: Actor = Depends(current_actor)):
 def remove_event(event_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        conn.execute("DELETE FROM academic_events WHERE id = ?", (event_id,))
+        conn.execute("DELETE FROM academic_events WHERE id = ? AND institution_id = ?", (event_id, actor.institution_id))
     return {"ok": True}
 
 
@@ -245,16 +251,18 @@ def schedule_extra_class(body: ExtraClassIn, actor: Actor = Depends(current_acto
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, allow_substitute=False)
-        extra = {**body.model_dump(), "id": new_id("extra"), "faculty_id": cls["faculty_id"], "is_conducted": 0}
+        extra = {**body.model_dump(), "id": new_id("extra"), "faculty_id": cls["faculty_id"], "is_conducted": 0, "institution_id": actor.institution_id}
         conn.execute(
-            """INSERT INTO extra_classes VALUES (:id, :class_id, :faculty_id, :date, :start_time, :end_time, :room,
-               :topic, :reason, :is_conducted)""",
+            """INSERT INTO extra_classes
+               (id, class_id, faculty_id, date, start_time, end_time, room, topic, reason, is_conducted, institution_id)
+               VALUES (:id, :class_id, :faculty_id, :date, :start_time, :end_time, :room,
+               :topic, :reason, :is_conducted, :institution_id)""",
             extra,
         )
         add_announcement(
             conn, f"Extra Class: {subject_name_for_class(conn, cls['id'])}",
             f'An extra lecture is scheduled on {body.date} ({body.start_time}–{body.end_time}) in {body.room}. Topic: "{body.topic}".',
-            "ACADEMIC", actor.user["name"],
+            "ACADEMIC", actor.user["name"], actor.institution_id,
         )
     extra["is_conducted"] = False
     return extra
@@ -303,14 +311,14 @@ def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
     sent = queued = failed = 0
     with transaction() as conn:
         for sid in dict.fromkeys(body.student_ids):
-            stu = row(conn.execute("SELECT id, name, email FROM students WHERE id = ?", (sid,)).fetchone())
+            stu = row(conn.execute("SELECT id, name, email FROM students WHERE id = ? AND institution_id = ?", (sid, actor.institution_id)).fetchone())
             if not stu:
                 continue
             text = body.message.replace("{name}", stu["name"])
             status, error = deliver_alert(stu["email"], body.subject, text, student_id=stu["id"], channel=body.channel)
             conn.execute(
-                "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                (new_id("ntf"), stu["id"], stu["email"], body.channel, body.subject, text, status, error, now_iso()),
+                "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at, institution_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (new_id("ntf"), stu["id"], stu["email"], body.channel, body.subject, text, status, error, now_iso(), actor.institution_id),
             )
             sent += status == "SENT"
             queued += status == "QUEUED"
@@ -328,15 +336,15 @@ def list_audit_logs(actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "FACULTY")
     with transaction(write=False) as conn:
         if actor.is_admin:
-            logs = all_rows(conn, "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200")
+            logs = all_rows(conn, "SELECT * FROM audit_logs WHERE institution_id = ? ORDER BY created_at DESC LIMIT 200", (actor.institution_id,))
         else:
             fid = actor.faculty["id"]
             logs = all_rows(
                 conn,
                 """SELECT a.* FROM audit_logs a
-                   WHERE a.class_id IN (SELECT id FROM classes WHERE faculty_id = ?) OR a.actor_id = ?
+                   WHERE a.institution_id = ? AND (a.class_id IN (SELECT id FROM classes WHERE faculty_id = ? AND institution_id = ?) OR a.actor_id = ?)
                    ORDER BY a.created_at DESC LIMIT 200""",
-                (fid, actor.user["id"]),
+                (actor.institution_id, fid, actor.institution_id, actor.user["id"]),
             )
     return {"audit_logs": logs}
 
@@ -356,7 +364,7 @@ def assign_substitute(body: SubstitutionIn, actor: Actor = Depends(current_actor
     require_roles(actor, "ADMIN", "FACULTY")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, allow_substitute=False)
-        sub_fac = row(conn.execute("SELECT id, name FROM faculty WHERE id = ?", (body.substitute_faculty_id,)).fetchone())
+        sub_fac = row(conn.execute("SELECT id, name FROM faculty WHERE id = ? AND institution_id = ?", (body.substitute_faculty_id, actor.institution_id)).fetchone())
         if not sub_fac:
             raise HTTPException(404, "Substitute faculty not found.")
         if sub_fac["id"] == cls["faculty_id"]:
@@ -369,9 +377,12 @@ def assign_substitute(body: SubstitutionIn, actor: Actor = Depends(current_actor
             "date": body.date,
             "reason": (body.reason or "").strip() or None,
             "created_at": now_iso(),
+            "institution_id": actor.institution_id,
         }
         conn.execute(
-            "INSERT INTO substitutions VALUES (:id, :class_id, :original_faculty_id, :substitute_faculty_id, :date, :reason, :created_at)",
+            """INSERT INTO substitutions
+               (id, class_id, original_faculty_id, substitute_faculty_id, date, reason, created_at, institution_id)
+               VALUES (:id, :class_id, :original_faculty_id, :substitute_faculty_id, :date, :reason, :created_at, :institution_id)""",
             entry,
         )
     return entry
@@ -404,8 +415,8 @@ def create_parent_link(student_id: str, body: ParentLinkIn = ParentLinkIn(), act
         token = f"ap_{secrets.token_urlsafe(18)}"
         expires = (datetime.now() + timedelta(days=30)).isoformat(timespec="seconds")
         conn.execute(
-            "INSERT INTO parent_tokens(token_hash, student_id, label, created_at, expires_at) VALUES (?,?,?,?,?)",
-            (hash_token(token), stu["id"], (body.label or "Parent / Guardian").strip(), now_iso(), expires),
+            "INSERT INTO parent_tokens(token_hash, student_id, label, created_at, expires_at, institution_id) VALUES (?,?,?,?,?,?)",
+            (hash_token(token), stu["id"], (body.label or "Parent / Guardian").strip(), now_iso(), expires, actor.institution_id),
         )
     return {"token": token, "student_id": stu["id"], "expires_at": expires}
 
@@ -419,13 +430,14 @@ def parent_summary(token: str):
         if not pt or pt["expires_at"] <= now_iso():
             raise HTTPException(401, "This parent access code is invalid or has expired.")
         stu = row(conn.execute(
-            "SELECT id, name, roll_number, enrollment_number, semester, division FROM students WHERE id = ?",
+            "SELECT id, name, roll_number, enrollment_number, semester, division, institution_id FROM students WHERE id = ?",
             (pt["student_id"],),
         ).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
-        threshold = float(get_setting(conn, "min_attendance_threshold", 0.75))
-        term_clause, term_params = term_record_filter(conn, "r", "sess")
+        inst_id = stu.get("institution_id") or DEFAULT_INSTITUTION_ID
+        threshold = get_institution_threshold(conn, inst_id)
+        term_clause, term_params = term_record_filter(conn, "r", "sess", institution_id=inst_id)
         records_rows = all_rows(
             conn,
             f"""SELECT r.id, r.class_id, r.status, r.marked_at, s.name AS subject_name, s.code AS subject_code
@@ -458,7 +470,8 @@ def parent_summary(token: str):
         )
         announcements = all_rows(
             conn,
-            "SELECT id, title, content, date, category FROM announcements ORDER BY date DESC, id DESC LIMIT 5",
+            "SELECT id, title, content, date, category FROM announcements WHERE institution_id = ? ORDER BY date DESC, id DESC LIMIT 5",
+            (inst_id,),
         )
     return {
         "student": stu,
@@ -512,9 +525,10 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
     win_end = today.isoformat()
     win_start = (today - timedelta(days=span - 1)).isoformat()
 
+    inst = actor.institution_id
     with transaction(write=False) as conn:
-        term = active_term(conn)
-        has_terms = conn.execute("SELECT 1 FROM academic_terms LIMIT 1").fetchone() is not None
+        term = active_term(conn, inst)
+        has_terms = conn.execute("SELECT 1 FROM academic_terms WHERE institution_id = ? LIMIT 1", (inst,)).fetchone() is not None
         if has_terms and term is None:
             return {"items": [], "window_start": win_start, "window_end": win_end}
         if term is not None:
@@ -525,36 +539,36 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
 
         holidays = all_rows(
             conn,
-            "SELECT start_date, end_date FROM academic_events WHERE affects_attendance = 1 AND end_date >= ? AND start_date <= ?",
-            (win_start, win_end),
+            "SELECT start_date, end_date FROM academic_events WHERE institution_id = ? AND affects_attendance = 1 AND end_date >= ? AND start_date <= ?",
+            (inst, win_start, win_end),
         )
         cancelled = {
             (r["class_id"], r["date"])
             for r in conn.execute(
-                "SELECT class_id, date FROM cancelled_lectures WHERE date BETWEEN ? AND ?",
-                (win_start, win_end),
+                "SELECT class_id, date FROM cancelled_lectures WHERE institution_id = ? AND date BETWEEN ? AND ?",
+                (inst, win_start, win_end),
             ).fetchall()
         }
         override_rows = all_rows(
             conn,
-            "SELECT * FROM lecture_overrides WHERE (original_date BETWEEN ? AND ?) OR (status = 'RESCHEDULED' AND new_date BETWEEN ? AND ?)",
-            (win_start, win_end, win_start, win_end),
+            "SELECT * FROM lecture_overrides WHERE institution_id = ? AND ((original_date BETWEEN ? AND ?) OR (status = 'RESCHEDULED' AND new_date BETWEEN ? AND ?))",
+            (inst, win_start, win_end, win_start, win_end),
         )
         sess_rows = all_rows(
             conn,
-            "SELECT class_id, substr(start_time, 1, 10) AS day, status FROM sessions WHERE substr(start_time, 1, 10) BETWEEN ? AND ?",
-            (win_start, win_end),
+            "SELECT class_id, substr(start_time, 1, 10) AS day, status FROM sessions WHERE institution_id = ? AND substr(start_time, 1, 10) BETWEEN ? AND ?",
+            (inst, win_start, win_end),
         )
         subs_map = {
             (r["class_id"], r["date"]): r["substitute_faculty_id"]
             for r in conn.execute(
-                "SELECT class_id, date, substitute_faculty_id FROM substitutions WHERE date BETWEEN ? AND ?",
-                (win_start, win_end),
+                "SELECT class_id, date, substitute_faculty_id FROM substitutions WHERE institution_id = ? AND date BETWEEN ? AND ?",
+                (inst, win_start, win_end),
             ).fetchall()
         }
-        classes_rows = all_rows(conn, "SELECT * FROM classes")
-        subjects_by_id = {s["id"]: s for s in all_rows(conn, "SELECT id, name, code FROM subjects")}
-        faculty_by_id = {f["id"]: f for f in all_rows(conn, "SELECT id, name, email FROM faculty")}
+        classes_rows = all_rows(conn, "SELECT * FROM classes WHERE institution_id = ?", (inst,))
+        subjects_by_id = {s["id"]: s for s in all_rows(conn, "SELECT id, name, code FROM subjects WHERE institution_id = ?", (inst,))}
+        faculty_by_id = {f["id"]: f for f in all_rows(conn, "SELECT id, name, email FROM faculty WHERE institution_id = ?", (inst,))}
 
     closed_keys: set[tuple[str, str]] = set()
     active_keys: set[tuple[str, str]] = set()
@@ -647,24 +661,24 @@ def cancel_missed_lecture(body: CancelLectureIn, actor: Actor = Depends(current_
     require_roles(actor, "ADMIN")
     ts = now_iso()
     with transaction() as conn:
-        cls = row(conn.execute("SELECT id, schedule_time, room FROM classes WHERE id = ?", (body.class_id,)).fetchone())
+        cls = row(conn.execute("SELECT id, schedule_time, room FROM classes WHERE id = ? AND institution_id = ?", (body.class_id, actor.institution_id)).fetchone())
         if not cls:
             raise HTTPException(404, "Class not found.")
         reason = (body.reason or "").strip() or "Cancelled by admin"
         cid = new_id("canc")
         conn.execute(
-            """INSERT INTO cancelled_lectures(id, class_id, date, reason, cancelled_by, created_at)
-               VALUES (?,?,?,?,?,?)
+            """INSERT INTO cancelled_lectures(id, class_id, date, reason, cancelled_by, created_at, institution_id)
+               VALUES (?,?,?,?,?,?,?)
                ON CONFLICT(class_id, date) DO UPDATE SET reason = excluded.reason, cancelled_by = excluded.cancelled_by""",
-            (cid, body.class_id, body.date, reason, actor.user["id"], ts),
+            (cid, body.class_id, body.date, reason, actor.user["id"], ts, actor.institution_id),
         )
         conn.execute(
             """INSERT INTO lecture_overrides
-               (id, class_id, original_date, original_schedule_time, original_room, status, new_date, new_schedule_time, new_room, reason, created_by, created_at)
-               VALUES (?,?,?,?,?,'CANCELLED',NULL,NULL,NULL,?,?,?)
+               (id, class_id, original_date, original_schedule_time, original_room, status, new_date, new_schedule_time, new_room, reason, created_by, created_at, institution_id)
+               VALUES (?,?,?,?,?,'CANCELLED',NULL,NULL,NULL,?,?,?,?)
                ON CONFLICT(class_id, original_date) DO UPDATE SET
                  status = 'CANCELLED', new_date = NULL, new_schedule_time = NULL, new_room = NULL, reason = excluded.reason""",
-            (new_id("ov"), body.class_id, body.date, cls["schedule_time"], cls["room"], reason, actor.user["id"], ts),
+            (new_id("ov"), body.class_id, body.date, cls["schedule_time"], cls["room"], reason, actor.user["id"], ts, actor.institution_id),
         )
         log_audit(conn, actor, "LECTURE_CANCELLED", class_id=body.class_id, reason=f"{body.date}: {reason}")
     return {"ok": True}
@@ -706,8 +720,8 @@ def upsert_lecture_override(body: LectureOverrideIn, actor: Actor = Depends(curr
         ov_id = new_id("ov")
         conn.execute(
             """INSERT INTO lecture_overrides
-               (id, class_id, original_date, original_schedule_time, original_room, status, new_date, new_schedule_time, new_room, reason, created_by, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+               (id, class_id, original_date, original_schedule_time, original_room, status, new_date, new_schedule_time, new_room, reason, created_by, created_at, institution_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(class_id, original_date) DO UPDATE SET
                  status = excluded.status,
                  new_date = excluded.new_date,
@@ -728,6 +742,7 @@ def upsert_lecture_override(body: LectureOverrideIn, actor: Actor = Depends(curr
                 reason,
                 actor.user["id"],
                 ts,
+                actor.institution_id,
             ),
         )
         saved = row(
@@ -764,7 +779,7 @@ def delete_lecture_override(override_id: str, actor: Actor = Depends(current_act
 def follow_up_missed_session(body: FollowUpIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        fac = row(conn.execute("SELECT id, name, email FROM faculty WHERE id = ?", (body.faculty_id,)).fetchone())
+        fac = row(conn.execute("SELECT id, name, email FROM faculty WHERE id = ? AND institution_id = ?", (body.faculty_id, actor.institution_id)).fetchone())
         if not fac:
             raise HTTPException(404, "Assigned instructor not found.")
         subj_name = subject_name_for_class(conn, body.class_id)

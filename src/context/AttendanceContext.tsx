@@ -26,6 +26,7 @@ import {
   FacultySubstitution,
   FaceFrame,
   FaceIdentity,
+  Institution,
   LeaveApplication,
   LectureOverride,
   StudentNotification,
@@ -72,6 +73,7 @@ interface ServerState {
   lecture_overrides?: LectureOverride[];
   announcements: Announcement[];
   settings: { min_attendance_threshold: number };
+  institution?: Institution | null;
 }
 
 export interface NewStudentInput {
@@ -127,9 +129,10 @@ interface AttendanceContextType {
   isAuthenticated: boolean;
   currentUser: User;
   currentRole: UserRole;
+  currentInstitution: Institution | null;
   currentStudent: Student | null;
   currentFaculty: Faculty | null;
-  login: (identifier: string, password: string, role?: UserRole) => Promise<UserRole>;
+  login: (identifier: string, password: string, role?: UserRole, institutionCode?: string) => Promise<UserRole>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refresh: () => Promise<void>;
@@ -415,8 +418,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // ── Auth ──────────────────────────────────────────────────────────────────
 
   const login = useCallback(
-    async (identifier: string, password: string, role?: UserRole): Promise<UserRole> => {
-      const res = await api<{ user: User }>('POST', '/api/auth/login', { identifier, password, role });
+    async (identifier: string, password: string, role?: UserRole, institutionCode?: string): Promise<UserRole> => {
+      const res = await api<{ user: User }>('POST', '/api/auth/login', {
+        identifier,
+        password,
+        role,
+        institution_code: institutionCode || undefined,
+      });
       await refresh();
       return res.user.role;
     },
@@ -443,6 +451,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const currentUser = data?.me.user ?? EMPTY_USER;
   const currentRole: UserRole = currentUser.role;
+  const currentInstitution = data?.institution ?? null;
   const students = useMemo(() => data?.students ?? [], [data]);
   const facultyList = useMemo(() => data?.faculty ?? [], [data]);
   const currentStudent = useMemo(
@@ -543,25 +552,26 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   const currentUserId = data?.me.user.id ?? '';
+  const currentInstitutionId = currentInstitution?.id ?? currentUser.institution_id ?? 'inst-default';
   const [offlineRollCalls, setOfflineRollCalls] = useState<OfflineRollCallItem[]>([]);
   const offlineRollCallCount = offlineRollCalls.length;
 
   useEffect(() => {
-    setOfflineRollCalls(currentUserId ? getOfflineRollCalls(currentUserId) : []);
-  }, [currentUserId]);
+    setOfflineRollCalls(currentUserId ? getOfflineRollCalls(currentUserId, currentInstitutionId) : []);
+  }, [currentUserId, currentInstitutionId]);
 
   const dismissOfflineRollCall = useCallback(
     (id: string) => {
       if (!currentUserId) return;
-      removeOfflineRollCall(currentUserId, id);
-      setOfflineRollCalls(getOfflineRollCalls(currentUserId));
+      removeOfflineRollCall(currentUserId, id, currentInstitutionId);
+      setOfflineRollCalls(getOfflineRollCalls(currentUserId, currentInstitutionId));
     },
-    [currentUserId]
+    [currentUserId, currentInstitutionId]
   );
 
   const syncOfflineRollCalls = useCallback(async () => {
     if (!currentUserId) return 0;
-    const queued = getOfflineRollCalls(currentUserId);
+    const queued = getOfflineRollCalls(currentUserId, currentInstitutionId);
     if (queued.length === 0) return 0;
     let synced = 0;
     for (const item of queued) {
@@ -573,17 +583,17 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           roster: item.roster,
           request_id: item.request_id,
         });
-        removeOfflineRollCall(currentUserId, item.id);
+        removeOfflineRollCall(currentUserId, item.id, currentInstitutionId);
         synced += 1;
       } catch (err) {
-        setOfflineRollCallError(currentUserId, item.id, errorMessage(err));
+        setOfflineRollCallError(currentUserId, item.id, errorMessage(err), currentInstitutionId);
         if (err instanceof ApiError && err.status === 0) break;
       }
     }
-    setOfflineRollCalls(getOfflineRollCalls(currentUserId));
+    setOfflineRollCalls(getOfflineRollCalls(currentUserId, currentInstitutionId));
     if (synced > 0) await refresh();
     return synced;
-  }, [currentUserId, refresh]);
+  }, [currentUserId, currentInstitutionId, refresh]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -606,18 +616,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         request_id: requestId,
       };
       const queueLocally = () => {
-        const saved = enqueueOfflineRollCall(currentUserId, {
-          request_id: requestId,
-          class_id: classId,
-          date,
-          topic,
-          roster: payload.roster,
-        });
+        const saved = enqueueOfflineRollCall(
+          currentUserId,
+          {
+            request_id: requestId,
+            class_id: classId,
+            date,
+            topic,
+            roster: payload.roster,
+          },
+          currentInstitutionId
+        );
         if (!saved.ok) {
           const msg = 'error' in saved ? saved.error : 'Unknown storage error.';
           throw new Error(`Unable to queue roll call offline: ${msg}`);
         }
-        setOfflineRollCalls(getOfflineRollCalls(currentUserId));
+        setOfflineRollCalls(getOfflineRollCalls(currentUserId, currentInstitutionId));
         return { recordedCount: roster.length, queuedOffline: true };
       };
       if (!navigator.onLine) {
@@ -633,7 +647,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         throw err;
       }
     },
-    [currentUserId, mutate]
+    [currentUserId, currentInstitutionId, mutate]
   );
 
   // ── Requests ──────────────────────────────────────────────────────────────
@@ -1113,6 +1127,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     isAuthenticated: authStatus === 'authenticated',
     currentUser,
     currentRole,
+    currentInstitution,
     currentStudent,
     currentFaculty,
     login,

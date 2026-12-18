@@ -19,16 +19,33 @@ except ImportError:  # pragma: no cover - optional until psycopg[binary] is inst
     psycopg = None  # type: ignore[assignment]
     dict_row = None  # type: ignore[assignment]
 
+DEFAULT_INSTITUTION_ID = "inst-default"
+
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS institutions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    institution_type TEXT NOT NULL DEFAULT 'COLLEGE' CHECK (institution_type IN ('SCHOOL','COLLEGE')),
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('PENDING','ACTIVE','SUSPENDED')),
+    plan TEXT NOT NULL DEFAULT 'PROFESSIONAL',
+    address TEXT DEFAULT '',
+    primary_color TEXT DEFAULT '#2563eb',
+    timezone TEXT DEFAULT 'UTC',
+    min_attendance_threshold REAL NOT NULL DEFAULT 0.75,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN')),
+    role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN','SUPER_ADMIN')),
     avatar TEXT,
     password_hash TEXT NOT NULL,
     must_change_password INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default'
 );
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -313,7 +330,8 @@ CREATE TABLE IF NOT EXISTS enrollment_periods (
     class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     effective_from TEXT NOT NULL,
     effective_to TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default'
 );
 """
 
@@ -507,14 +525,63 @@ def transaction(write: bool = True) -> Iterator[Any]:
 
 
 # Columns added after the first release; created on older databases at startup.
+_INST_COL = {"institution_id": "TEXT NOT NULL DEFAULT 'inst-default'"}
 _ADDED_COLUMNS = {
-    "records": {"face_distance": "REAL", "liveness": "TEXT"},
-    "notifications": {"claimed_at": "TEXT"},
-    "subjects": {"syllabus": "TEXT"},
-    "sessions": {"term_id": "TEXT"},
-    "correction_requests": {"original_status": "TEXT", "audit_log_id": "TEXT"},
-    "enrollments": {"effective_from": "TEXT", "effective_to": "TEXT", "suspended_from": "TEXT", "suspended_to": "TEXT"},
+    "users": {**_INST_COL},
+    "departments": {**_INST_COL},
+    "subjects": {"syllabus": "TEXT", **_INST_COL},
+    "faculty": {**_INST_COL},
+    "students": {**_INST_COL},
+    "face_profiles": {**_INST_COL},
+    "classes": {**_INST_COL},
+    "enrollments": {"effective_from": "TEXT", "effective_to": "TEXT", "suspended_from": "TEXT", "suspended_to": "TEXT", **_INST_COL},
+    "enrollment_suspensions": {**_INST_COL},
+    "enrollment_periods": {**_INST_COL},
+    "sessions": {"term_id": "TEXT", **_INST_COL},
+    "records": {"face_distance": "REAL", "liveness": "TEXT", **_INST_COL},
+    "correction_requests": {"original_status": "TEXT", "audit_log_id": "TEXT", **_INST_COL},
+    "leave_applications": {**_INST_COL},
+    "academic_events": {**_INST_COL},
+    "extra_classes": {**_INST_COL},
+    "announcements": {**_INST_COL},
+    "notifications": {"claimed_at": "TEXT", **_INST_COL},
+    "audit_logs": {**_INST_COL},
+    "substitutions": {**_INST_COL},
+    "parent_tokens": {**_INST_COL},
+    "academic_terms": {**_INST_COL},
+    "cancelled_lectures": {**_INST_COL},
+    "lecture_overrides": {**_INST_COL},
 }
+
+_INST_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_users_inst ON users(institution_id)",
+    "CREATE INDEX IF NOT EXISTS idx_students_inst ON students(institution_id)",
+    "CREATE INDEX IF NOT EXISTS idx_faculty_inst ON faculty(institution_id)",
+    "CREATE INDEX IF NOT EXISTS idx_classes_inst ON classes(institution_id)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_inst ON sessions(institution_id)",
+    "CREATE INDEX IF NOT EXISTS idx_records_inst ON records(institution_id)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_inst ON audit_logs(institution_id)",
+)
+
+
+def ensure_default_institution(conn: Any) -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO institutions(id, name, code, institution_type, status, plan, address, primary_color, timezone, min_attendance_threshold, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            DEFAULT_INSTITUTION_ID,
+            "AttendPulse Demo Institute",
+            "DEMO",
+            "COLLEGE",
+            "ACTIVE",
+            "PROFESSIONAL",
+            "",
+            "#2563eb",
+            "UTC",
+            0.75,
+            now_iso(),
+        ),
+    )
 
 
 def init_schema() -> None:
@@ -526,6 +593,7 @@ def init_schema() -> None:
                 stmt = stmt.strip()
                 if stmt:
                     conn._conn.execute(stmt)
+            ensure_default_institution(conn)
         return
 
     conn = connect()
@@ -536,6 +604,9 @@ def init_schema() -> None:
             for col, typ in cols.items():
                 if col not in have:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        for idx_sql in _INST_INDEXES:
+            conn.execute(idx_sql)
+        ensure_default_institution(conn)
     finally:
         conn.close()
 

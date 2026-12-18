@@ -3,15 +3,30 @@
 
 CREATE EXTENSION IF NOT EXISTS citext;
 
+CREATE TABLE IF NOT EXISTS institutions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code CITEXT NOT NULL UNIQUE,
+    institution_type TEXT NOT NULL DEFAULT 'COLLEGE' CHECK (institution_type IN ('SCHOOL', 'COLLEGE')),
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('PENDING', 'ACTIVE', 'SUSPENDED')),
+    plan TEXT NOT NULL DEFAULT 'PROFESSIONAL',
+    address TEXT DEFAULT '',
+    primary_color TEXT DEFAULT '#2563eb',
+    timezone TEXT DEFAULT 'UTC',
+    min_attendance_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     email CITEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN')),
+    role TEXT NOT NULL CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN', 'SUPER_ADMIN')),
     avatar TEXT,
     password_hash TEXT NOT NULL,
     must_change_password INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default'
 );
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -304,5 +319,31 @@ CREATE TABLE IF NOT EXISTS enrollment_periods (
     class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     effective_from TEXT NOT NULL,
     effective_to TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default'
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE departments ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE faculty ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE students ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE face_profiles ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE classes ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE enrollment_suspensions ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE enrollment_periods ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE records ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE correction_requests ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE leave_applications ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE academic_events ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE extra_classes ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE substitutions ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE parent_tokens ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE academic_terms ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE cancelled_lectures ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE lecture_overrides ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';

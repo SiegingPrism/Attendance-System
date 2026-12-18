@@ -11,7 +11,7 @@ from typing import Any
 import urllib.request
 
 from .config import settings
-from .db import get_setting, new_id, now_iso, row, rows, transaction
+from .db import DEFAULT_INSTITUTION_ID, get_setting, new_id, now_iso, row, rows, transaction
 
 # ── Serializers (shape matches src/types/index.ts) ───────────────────────────
 
@@ -54,20 +54,24 @@ def bools(items: list[dict[str, Any]], *keys: str) -> list[dict[str, Any]]:
 
 
 def enroll_student_in_cohort(conn: sqlite3.Connection, student: dict[str, Any]) -> int:
-    """Enroll a student in every class of their semester + division."""
+    """Enroll a student in every class of their semester + division within the same institution."""
+    inst_id = student.get("institution_id") or DEFAULT_INSTITUTION_ID
     cur = conn.execute(
-        """INSERT OR IGNORE INTO enrollments(id, student_id, class_id)
-           SELECT 'enr-' || ? || '-' || id, ?, id FROM classes WHERE semester = ? AND UPPER(division) = UPPER(?)""",
-        (student["id"], student["id"], student["semester"], student["division"]),
+        """INSERT OR IGNORE INTO enrollments(id, student_id, class_id, institution_id)
+           SELECT 'enr-' || ? || '-' || id, ?, id, ? FROM classes
+           WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?""",
+        (student["id"], student["id"], inst_id, student["semester"], student["division"], inst_id),
     )
     return cur.rowcount
 
 
 def enroll_cohort_in_class(conn: sqlite3.Connection, cls: dict[str, Any]) -> int:
+    inst_id = cls.get("institution_id") or DEFAULT_INSTITUTION_ID
     cur = conn.execute(
-        """INSERT OR IGNORE INTO enrollments(id, student_id, class_id)
-           SELECT 'enr-' || id || '-' || ?, id, ? FROM students WHERE semester = ? AND UPPER(division) = UPPER(?)""",
-        (cls["id"], cls["id"], cls["semester"], cls["division"]),
+        """INSERT OR IGNORE INTO enrollments(id, student_id, class_id, institution_id)
+           SELECT 'enr-' || id || '-' || ?, id, ?, ? FROM students
+           WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?""",
+        (cls["id"], cls["id"], inst_id, cls["semester"], cls["division"], inst_id),
     )
     return cur.rowcount
 
@@ -175,14 +179,15 @@ def upsert_record(
         )
         existing.update(status=status, method=method, marked_at=ts, marked_by=marked_by, confidence=confidence)
         return existing
+    inst_id = session.get("institution_id") or DEFAULT_INSTITUTION_ID
     rec = {
         "id": new_id("rec"), "session_id": session["id"], "student_id": student_id,
         "class_id": session["class_id"], "status": status, "marked_at": ts, "method": method,
-        "confidence": confidence, "marked_by": marked_by,
+        "confidence": confidence, "marked_by": marked_by, "institution_id": inst_id,
     }
     conn.execute(
-        """INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method, confidence, marked_by)
-           VALUES (:id, :session_id, :student_id, :class_id, :status, :marked_at, :method, :confidence, :marked_by)""",
+        """INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method, confidence, marked_by, institution_id)
+           VALUES (:id, :session_id, :student_id, :class_id, :status, :marked_at, :method, :confidence, :marked_by, :institution_id)""",
         rec,
     )
     return rec
@@ -197,13 +202,14 @@ def finalize_absences(
     day = session["start_time"][:10]
     have = {r[0] for r in conn.execute("SELECT student_id FROM records WHERE session_id = ?", (session["id"],))}
     count = 0
+    inst_id = session.get("institution_id") or DEFAULT_INSTITUTION_ID
     for sid in enrolled_student_ids(conn, session["class_id"], on_date=day):
         if sid in have:
             continue
         status = "EXCUSED" if has_approved_leave(conn, sid, day) else "ABSENT"
         conn.execute(
-            "INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method) VALUES (?,?,?,?,?,?, 'MANUAL')",
-            (new_id("rec"), session["id"], sid, session["class_id"], status, now_iso()),
+            "INSERT INTO records(id, session_id, student_id, class_id, status, marked_at, method, institution_id) VALUES (?,?,?,?,?,?, 'MANUAL', ?)",
+            (new_id("rec"), session["id"], sid, session["class_id"], status, now_iso(), inst_id),
         )
         if out_marked is not None:
             out_marked.append((sid, status))
@@ -284,27 +290,35 @@ def deliver_alert(
     return status, error
 
 
-def active_term(conn: sqlite3.Connection) -> dict[str, Any] | None:
+def get_institution_threshold(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUTION_ID) -> float:
+    r = conn.execute("SELECT min_attendance_threshold FROM institutions WHERE id = ?", (institution_id,)).fetchone()
+    if r and r[0] is not None:
+        return float(r[0])
+    return float(get_setting(conn, "min_attendance_threshold", 0.75))
+
+
+def active_term(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUTION_ID) -> dict[str, Any] | None:
     return row(
         conn.execute(
-            "SELECT * FROM academic_terms WHERE status = 'ACTIVE' ORDER BY start_date DESC, created_at DESC LIMIT 1"
+            "SELECT * FROM academic_terms WHERE status = 'ACTIVE' AND institution_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 1",
+            (institution_id,),
         ).fetchone()
     )
 
 
-def active_term_id(conn: sqlite3.Connection) -> str | None:
-    term = active_term(conn)
+def active_term_id(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUTION_ID) -> str | None:
+    term = active_term(conn, institution_id)
     return term["id"] if term else None
 
 
-def resolve_term_id_for_date(conn: sqlite3.Connection, lecture_date: str) -> str | None:
-    """Return the term containing lecture_date (YYYY-MM-DD), preferring an ACTIVE term on overlap."""
+def resolve_term_id_for_date(conn: sqlite3.Connection, lecture_date: str, institution_id: str = DEFAULT_INSTITUTION_ID) -> str | None:
+    """Return the term containing lecture_date (YYYY-MM-DD) for the institution, preferring an ACTIVE term on overlap."""
     r = conn.execute(
         """SELECT id FROM academic_terms
-           WHERE start_date <= ? AND end_date >= ?
+           WHERE institution_id = ? AND start_date <= ? AND end_date >= ?
            ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, start_date DESC, created_at DESC
            LIMIT 1""",
-        (lecture_date, lecture_date),
+        (institution_id, lecture_date, lecture_date),
     ).fetchone()
     return r[0] if r else None
 
@@ -313,16 +327,18 @@ def term_record_filter(
     conn: sqlite3.Connection,
     record_alias: str = "r",
     session_alias: str = "s",
+    *,
+    institution_id: str = DEFAULT_INSTITUTION_ID,
 ) -> tuple[str, tuple[Any, ...]]:
     """SQL predicate + params scoping attendance records to the active term when terms are configured."""
-    term = active_term(conn)
+    term = active_term(conn, institution_id)
     if term is not None:
         return (
             f"({session_alias}.term_id = ? OR ({session_alias}.term_id IS NULL "
             f"AND substr(COALESCE({session_alias}.start_time, {record_alias}.marked_at), 1, 10) BETWEEN ? AND ?))",
             (term["id"], term["start_date"], term["end_date"]),
         )
-    if conn.execute("SELECT 1 FROM academic_terms LIMIT 1").fetchone() is not None:
+    if conn.execute("SELECT 1 FROM academic_terms WHERE institution_id = ? LIMIT 1", (institution_id,)).fetchone() is not None:
         return ("1 = 0", ())
     return ("1 = 1", ())
 
@@ -334,13 +350,15 @@ def check_early_warnings(
     pending_out: list[dict[str, Any]] | None = None,
 ) -> int:
     """Queue automated early-warning notices for enrolled students below threshold + 5%."""
+    cls_row = conn.execute("SELECT institution_id FROM classes WHERE id = ?", (class_id,)).fetchone()
+    inst_id = cls_row[0] if cls_row else DEFAULT_INSTITUTION_ID
     sids = enrolled_student_ids(conn, class_id)
     if not sids:
         return 0
-    threshold = float(get_setting(conn, "min_attendance_threshold", 0.75))
+    threshold = get_institution_threshold(conn, inst_id)
     warn_cutoff = threshold + 0.05
     placeholders = ", ".join("?" for _ in sids)
-    term_clause, term_params = term_record_filter(conn, "r", "s")
+    term_clause, term_params = term_record_filter(conn, "r", "s", institution_id=inst_id)
     stats = conn.execute(
         f"""SELECT r.student_id,
                    SUM(CASE WHEN r.status IN ('PRESENT', 'LATE', 'EXCUSED') THEN 1 ELSE 0 END) AS attended,
@@ -403,8 +421,8 @@ def check_early_warnings(
             )
         ntf_id = new_id("ntf")
         conn.execute(
-            "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            (ntf_id, sid, stu["email"], "EARLY_WARNING", subject, body, "QUEUED", None, now_iso()),
+            "INSERT INTO notifications(id, student_id, recipient, channel, subject, body, status, error, created_at, institution_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (ntf_id, sid, stu["email"], "EARLY_WARNING", subject, body, "QUEUED", None, now_iso(), inst_id),
         )
         if pending_out is not None:
             pending_out.append({
@@ -496,10 +514,22 @@ def subject_name_for_class(conn: sqlite3.Connection, class_id: str) -> str:
     return r[0] if r else "Class"
 
 
-def add_announcement(conn: sqlite3.Connection, title: str, content: str, category: str, author: str) -> dict:
-    ann = {"id": new_id("ann"), "title": title, "content": content, "date": now_iso()[:10],
-           "category": category, "author": author}
-    conn.execute("INSERT INTO announcements VALUES (:id, :title, :content, :date, :category, :author)", ann)
+def add_announcement(
+    conn: sqlite3.Connection,
+    title: str,
+    content: str,
+    category: str,
+    author: str,
+    institution_id: str = DEFAULT_INSTITUTION_ID,
+) -> dict:
+    ann = {
+        "id": new_id("ann"), "title": title, "content": content, "date": now_iso()[:10],
+        "category": category, "author": author, "institution_id": institution_id,
+    }
+    conn.execute(
+        "INSERT INTO announcements(id, title, content, date, category, author, institution_id) VALUES (:id, :title, :content, :date, :category, :author, :institution_id)",
+        ann,
+    )
     return ann
 
 
@@ -514,13 +544,15 @@ def log_audit(
     old_status: str | None = None,
     new_status: str | None = None,
     reason: str | None = None,
+    institution_id: str | None = None,
 ) -> str:
     user = getattr(actor, "user", None) or {}
+    inst_id = institution_id or getattr(actor, "institution_id", None) or user.get("institution_id") or DEFAULT_INSTITUTION_ID
     audit_id = new_id("aud")
     conn.execute(
         """INSERT INTO audit_logs
-           (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+           (id, actor_id, actor_name, actor_role, action, student_id, session_id, class_id, old_status, new_status, reason, created_at, institution_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             audit_id,
             user.get("id", "system"),
@@ -534,6 +566,7 @@ def log_audit(
             new_status,
             reason,
             now_iso(),
+            inst_id,
         ),
     )
     return audit_id

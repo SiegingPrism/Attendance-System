@@ -11,7 +11,8 @@ export interface OfflineRollCallItem {
   last_error?: string;
 }
 
-const storageKey = (userId: string) => `attendpulse_offline_roll_calls_v2:${userId}`;
+const storageKey = (userId: string, institutionId = 'inst-default') =>
+  `attendpulse_offline_roll_calls_v2:${institutionId}:${userId}`;
 
 export function generateRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -20,10 +21,10 @@ export function generateRequestId(): string {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function getOfflineRollCalls(userId: string): OfflineRollCallItem[] {
+export function getOfflineRollCalls(userId: string, institutionId = 'inst-default'): OfflineRollCallItem[] {
   if (!userId) return [];
   try {
-    const raw = localStorage.getItem(storageKey(userId));
+    const raw = localStorage.getItem(storageKey(userId, institutionId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as OfflineRollCallItem[]) : [];
@@ -32,10 +33,14 @@ export function getOfflineRollCalls(userId: string): OfflineRollCallItem[] {
   }
 }
 
-function writeQueue(userId: string, items: OfflineRollCallItem[]): { ok: true } | { ok: false; error: string } {
+function writeQueue(
+  userId: string,
+  items: OfflineRollCallItem[],
+  institutionId = 'inst-default',
+): { ok: true } | { ok: false; error: string } {
   if (!userId) return { ok: false, error: 'No signed-in user for offline storage.' };
   try {
-    const key = storageKey(userId);
+    const key = storageKey(userId, institutionId);
     const serialized = JSON.stringify(items);
     localStorage.setItem(key, serialized);
     if (localStorage.getItem(key) !== serialized) {
@@ -53,26 +58,32 @@ function writeQueue(userId: string, items: OfflineRollCallItem[]): { ok: true } 
 export function enqueueOfflineRollCall(
   userId: string,
   item: Omit<OfflineRollCallItem, 'id' | 'queued_at'>,
+  institutionId = 'inst-default',
 ): { ok: true; entry: OfflineRollCallItem } | { ok: false; error: string } {
   const entry: OfflineRollCallItem = {
     ...item,
     id: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     queued_at: new Date().toISOString(),
   };
-  const next = [...getOfflineRollCalls(userId), entry];
-  const saved = writeQueue(userId, next);
+  const next = [...getOfflineRollCalls(userId, institutionId), entry];
+  const saved = writeQueue(userId, next, institutionId);
   if (!saved.ok) return saved;
   return { ok: true, entry };
 }
 
-export function removeOfflineRollCall(userId: string, id: string): void {
-  const next = getOfflineRollCalls(userId).filter((item) => item.id !== id);
-  writeQueue(userId, next);
+export function removeOfflineRollCall(userId: string, id: string, institutionId = 'inst-default'): void {
+  const next = getOfflineRollCalls(userId, institutionId).filter((item) => item.id !== id);
+  writeQueue(userId, next, institutionId);
 }
 
-export function setOfflineRollCallError(userId: string, id: string, message: string): void {
-  const next = getOfflineRollCalls(userId).map((item) =>
+export function setOfflineRollCallError(
+  userId: string,
+  id: string,
+  message: string,
+  institutionId = 'inst-default',
+): void {
+  const next = getOfflineRollCalls(userId, institutionId).map((item) =>
     item.id === id ? { ...item, last_error: message } : item,
   );
-  writeQueue(userId, next);
+  writeQueue(userId, next, institutionId);
 }

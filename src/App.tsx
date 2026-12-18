@@ -7,6 +7,7 @@ import { ChangePasswordModal } from './components/common/ChangePasswordModal';
 const StudentPage = React.lazy(() => import('./pages/StudentPage').then(m => ({ default: m.StudentPage })));
 const FacultyPage = React.lazy(() => import('./pages/FacultyPage').then(m => ({ default: m.FacultyPage })));
 const AdminPage = React.lazy(() => import('./pages/AdminPage').then(m => ({ default: m.AdminPage })));
+const SuperAdminPage = React.lazy(() => import('./pages/SuperAdminPage').then(m => ({ default: m.SuperAdminPage })));
 const ParentPortalPage = React.lazy(() => import('./pages/ParentPortalPage').then(m => ({ default: m.ParentPortalPage })));
 
 const AppContent: React.FC = () => {
@@ -48,6 +49,7 @@ const AppContent: React.FC = () => {
       {currentRole === 'STUDENT' && <StudentPage onNavigate={navigateTo} />}
       {currentRole === 'FACULTY' && <FacultyPage onNavigate={navigateTo} />}
       {currentRole === 'ADMIN' && <AdminPage onNavigate={navigateTo} />}
+      {currentRole === 'SUPER_ADMIN' && <SuperAdminPage onNavigate={navigateTo} />}
       {currentUser.must_change_password && <ChangePasswordModal required onClose={() => undefined} />}
     </>
   );

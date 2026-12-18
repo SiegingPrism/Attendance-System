@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from .config import settings
-from .db import connect, now_iso, row
+from .db import DEFAULT_INSTITUTION_ID, connect, now_iso, row
 from .security import hash_token
 
 
@@ -18,14 +18,23 @@ class Actor:
     user: dict[str, Any]
     student: dict[str, Any] | None = None
     faculty: dict[str, Any] | None = None
+    institution: dict[str, Any] | None = None
 
     @property
     def role(self) -> str:
         return self.user["role"]
 
     @property
+    def institution_id(self) -> str:
+        return self.user.get("institution_id") or DEFAULT_INSTITUTION_ID
+
+    @property
     def is_admin(self) -> bool:
         return self.role == "ADMIN"
+
+    @property
+    def is_super_admin(self) -> bool:
+        return self.role == "SUPER_ADMIN"
 
 
 def _raw_token(request: Request) -> str | None:
@@ -40,12 +49,15 @@ def _raw_token(request: Request) -> str | None:
 
 def load_actor(conn: sqlite3.Connection, user_id: str) -> Actor | None:
     user = row(conn.execute(
-        "SELECT id, name, email, role, avatar, created_at, must_change_password FROM users WHERE id = ?", (user_id,)
+        "SELECT id, name, email, role, avatar, created_at, must_change_password, institution_id FROM users WHERE id = ?",
+        (user_id,),
     ).fetchone())
     if not user:
         return None
     user["must_change_password"] = bool(user["must_change_password"])
-    actor = Actor(user=user)
+    inst_id = user.get("institution_id") or DEFAULT_INSTITUTION_ID
+    inst = row(conn.execute("SELECT * FROM institutions WHERE id = ?", (inst_id,)).fetchone())
+    actor = Actor(user=user, institution=inst)
     if user["role"] == "STUDENT":
         actor.student = row(conn.execute("SELECT * FROM students WHERE user_id = ?", (user_id,)).fetchone())
     elif user["role"] == "FACULTY":
@@ -69,6 +81,8 @@ def current_actor(request: Request) -> Actor:
         conn.close()
     if not actor:
         raise HTTPException(401, "Account no longer exists.")
+    if not actor.is_super_admin and actor.institution and actor.institution.get("status") == "SUSPENDED":
+        raise HTTPException(403, "This institution is currently suspended.")
     if actor.role == "STUDENT" and not actor.student:
         raise HTTPException(403, "Student profile missing for this account.")
     if actor.role == "FACULTY" and not actor.faculty:
@@ -91,7 +105,7 @@ def require_class_access(
 ) -> dict[str, Any]:
     """Admins may act on any class, faculty on classes they teach, or substitutes on their assigned date."""
     cls = row(conn.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone())
-    if not cls:
+    if not cls or (not actor.is_super_admin and cls.get("institution_id", DEFAULT_INSTITUTION_ID) != actor.institution_id):
         raise HTTPException(404, "Class not found.")
     if actor.is_admin:
         return cls
@@ -112,7 +126,7 @@ def require_class_access(
 def require_student_access(conn: sqlite3.Connection, actor: Actor, student_id: str) -> dict[str, Any]:
     """Admins: any student. Faculty: students enrolled in one of their classes. Students: themselves."""
     stu = row(conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone())
-    if not stu:
+    if not stu or (not actor.is_super_admin and stu.get("institution_id", DEFAULT_INSTITUTION_ID) != actor.institution_id):
         raise HTTPException(404, "Student not found.")
     if actor.is_admin:
         return stu

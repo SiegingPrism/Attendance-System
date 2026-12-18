@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
 from .. import face
-from ..db import use_postgres, new_id, now_iso, row, rows, set_setting, transaction
+from ..db import DEFAULT_INSTITUTION_ID, use_postgres, new_id, now_iso, row, rows, set_setting, transaction
 from ..deps import Actor, current_actor, require_class_access, require_roles
 from ..security import generate_temp_password, hash_password
 from ..config import settings
@@ -47,7 +47,7 @@ class StudentIn(BaseModel):
     department_id: str | None = None
 
 
-def _create_student(conn, data: StudentIn) -> tuple[dict, str]:
+def _create_student(conn, data: StudentIn, institution_id: str = DEFAULT_INSTITUTION_ID) -> tuple[dict, str]:
     name = data.name.strip()
     roll = data.roll_number.strip()
     division = data.division.strip().upper()
@@ -57,7 +57,8 @@ def _create_student(conn, data: StudentIn) -> tuple[dict, str]:
     if conn.execute("SELECT 1 FROM students WHERE enrollment_number = ? COLLATE NOCASE", (enrollment,)).fetchone():
         raise HTTPException(409, f"Enrollment number {enrollment} already exists.")
     if conn.execute(
-        "SELECT 1 FROM students WHERE roll_number = ? AND semester = ? AND division = ?", (roll, data.semester, division)
+        "SELECT 1 FROM students WHERE roll_number = ? AND semester = ? AND division = ? AND institution_id = ?",
+        (roll, data.semester, division, institution_id),
     ).fetchone():
         raise HTTPException(409, f"Roll number {roll} is already taken in semester {data.semester} division {division}.")
     email = str(data.email).strip() if data.email else _slug_email(name, "student.college.edu")
@@ -69,17 +70,18 @@ def _create_student(conn, data: StudentIn) -> tuple[dict, str]:
     student_id = new_id("stu")
     user_id = f"usr-{student_id}"
     conn.execute(
-        "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,1,?)",
-        (user_id, name, email, "STUDENT", hash_password(temp_password), now_iso()),
+        "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at, institution_id) VALUES (?,?,?,?,?,1,?,?)",
+        (user_id, name, email, "STUDENT", hash_password(temp_password), now_iso(), institution_id),
     )
     stu = {
         "id": student_id, "user_id": user_id, "name": name, "email": email, "roll_number": roll,
         "enrollment_number": enrollment, "department_id": data.department_id or "dept-ce",
-        "semester": data.semester, "division": division, "avatar": None,
+        "semester": data.semester, "division": division, "avatar": None, "institution_id": institution_id,
     }
     conn.execute(
-        """INSERT INTO students VALUES (:id, :user_id, :name, :email, :roll_number, :enrollment_number,
-           :department_id, :semester, :division, :avatar)""",
+        """INSERT INTO students(id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id)
+           VALUES (:id, :user_id, :name, :email, :roll_number, :enrollment_number,
+           :department_id, :semester, :division, :avatar, :institution_id)""",
         stu,
     )
     enroll_student_in_cohort(conn, stu)
@@ -109,8 +111,8 @@ def _save_portrait(conn, actor: Actor, student_id: str, portrait: PortraitIn):
     if face.find_duplicate(conn, student_id, samples):
         raise HTTPException(409, "This face is already enrolled. Check the student record.")
     conn.execute(
-        "INSERT INTO face_profiles(student_id, enrolled_at, enrolled_by, descriptors) VALUES (?,?,?,?)",
-        (student_id, now_iso(), actor.user["id"], json.dumps(samples.tolist())),
+        "INSERT INTO face_profiles(student_id, enrolled_at, enrolled_by, descriptors, institution_id) VALUES (?,?,?,?,?)",
+        (student_id, now_iso(), actor.user["id"], json.dumps(samples.tolist()), actor.institution_id),
     )
 
 
@@ -118,7 +120,7 @@ def _save_portrait(conn, actor: Actor, student_id: str, portrait: PortraitIn):
 def enroll_portrait(student_id: str, body: PortraitIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        if not conn.execute("SELECT id FROM students WHERE id = ?", (student_id,)).fetchone():
+        if not conn.execute("SELECT id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Student not found.")
         _save_portrait(conn, actor, student_id, body)
     return {"student_id": student_id, "sample_count": 1}
@@ -128,7 +130,7 @@ def enroll_portrait(student_id: str, body: PortraitIn, actor: Actor = Depends(cu
 def add_student(body: RegistrationIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        stu, temp_password = _create_student(conn, body)
+        stu, temp_password = _create_student(conn, body, actor.institution_id)
         if body.portrait:
             _save_portrait(conn, actor, stu["id"], body.portrait)
             stu["face_registered"] = True
@@ -148,12 +150,13 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
             existing = None
             if item.enrollment_number:
                 existing = row(conn.execute(
-                    "SELECT * FROM students WHERE enrollment_number = ? COLLATE NOCASE", (item.enrollment_number.strip(),)
+                    "SELECT * FROM students WHERE enrollment_number = ? COLLATE NOCASE AND institution_id = ?",
+                    (item.enrollment_number.strip(), actor.institution_id),
                 ).fetchone())
             if not existing:
                 existing = row(conn.execute(
-                    "SELECT * FROM students WHERE roll_number = ? AND semester = ? AND division = ?",
-                    (item.roll_number.strip(), item.semester, item.division.strip().upper()),
+                    "SELECT * FROM students WHERE roll_number = ? AND semester = ? AND division = ? AND institution_id = ?",
+                    (item.roll_number.strip(), item.semester, item.division.strip().upper(), actor.institution_id),
                 ).fetchone())
             if existing:
                 conn.execute(
@@ -165,7 +168,7 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                 enroll_student_in_cohort(conn, existing)
                 updated += 1
             else:
-                stu, pw = _create_student(conn, item)
+                stu, pw = _create_student(conn, item, actor.institution_id)
                 added.append({"name": stu["name"], "enrollment_number": stu["enrollment_number"],
                               "email": stu["email"], "temp_password": pw})
     return {"added": len(added), "updated": updated, "credentials": added}
@@ -175,7 +178,7 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
 def remove_student(student_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        stu = row(conn.execute("SELECT user_id FROM students WHERE id = ?", (student_id,)).fetchone())
+        stu = row(conn.execute("SELECT user_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
         conn.execute("DELETE FROM users WHERE id = ?", (stu["user_id"],))  # cascades to student + records
@@ -186,7 +189,7 @@ def remove_student(student_id: str, actor: Actor = Depends(current_actor)):
 def reset_student_password(student_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        stu = row(conn.execute("SELECT user_id FROM students WHERE id = ?", (student_id,)).fetchone())
+        stu = row(conn.execute("SELECT user_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
         pw = generate_temp_password()
@@ -204,14 +207,14 @@ class EnrollmentsIn(BaseModel):
 def set_enrollments(student_id: str, body: EnrollmentsIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        if not conn.execute("SELECT 1 FROM students WHERE id = ?", (student_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Student not found.")
-        valid = {r[0] for r in conn.execute("SELECT id FROM classes")}
+        valid = {r[0] for r in conn.execute("SELECT id FROM classes WHERE institution_id = ?", (actor.institution_id,))}
         wanted = [c for c in dict.fromkeys(body.class_ids) if c in valid]
         conn.execute("DELETE FROM enrollments WHERE student_id = ?", (student_id,))
         conn.executemany(
-            "INSERT INTO enrollments(id, student_id, class_id) VALUES (?,?,?)",
-            [(f"enr-{student_id}-{c}", student_id, c) for c in wanted],
+            "INSERT INTO enrollments(id, student_id, class_id, institution_id) VALUES (?,?,?,?)",
+            [(f"enr-{student_id}-{c}", student_id, c, actor.institution_id) for c in wanted],
         )
     return {"class_ids": wanted}
 
@@ -248,20 +251,21 @@ def add_faculty(body: FacultyIn, actor: Actor = Depends(current_actor)):
             while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ?", (f"EMP-{n}",)).fetchone():
                 n += 1
             emp = f"EMP-{n}"
-        elif conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? COLLATE NOCASE", (emp,)).fetchone():
+        elif conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? COLLATE NOCASE AND institution_id = ?", (emp, actor.institution_id)).fetchone():
             raise HTTPException(409, f"Employee ID {emp} already exists.")
         temp_password = generate_temp_password()
         fid = new_id("fac")
         uid = f"usr-{fid}"
         conn.execute(
-            "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,1,?)",
-            (uid, body.name.strip(), email, "FACULTY", hash_password(temp_password), now_iso()),
+            "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at, institution_id) VALUES (?,?,?,?,?,1,?,?)",
+            (uid, body.name.strip(), email, "FACULTY", hash_password(temp_password), now_iso(), actor.institution_id),
         )
         fac = {"id": fid, "user_id": uid, "name": body.name.strip(), "email": email,
                "department_id": body.department_id, "employee_id": emp,
-               "designation": (body.designation or "").strip() or "Assistant Professor", "avatar": None}
+               "designation": (body.designation or "").strip() or "Assistant Professor", "avatar": None,
+               "institution_id": actor.institution_id}
         conn.execute(
-            "INSERT INTO faculty VALUES (:id, :user_id, :name, :email, :department_id, :employee_id, :designation, :avatar)",
+            "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id) VALUES (:id, :user_id, :name, :email, :department_id, :employee_id, :designation, :avatar, :institution_id)",
             fac,
         )
     return {"faculty": fac, "temp_password": temp_password}
@@ -291,24 +295,24 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
             if conn.execute("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone():
                 skipped += 1
                 continue
-            if emp and conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? COLLATE NOCASE", (emp,)).fetchone():
+            if emp and conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? COLLATE NOCASE AND institution_id = ?", (emp, actor.institution_id)).fetchone():
                 skipped += 1
                 continue
             if not emp:
-                n = conn.execute("SELECT COUNT(*) FROM faculty").fetchone()[0] + 101
-                while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ?", (f"EMP-{n}",)).fetchone():
+                n = conn.execute("SELECT COUNT(*) FROM faculty WHERE institution_id = ?", (actor.institution_id,)).fetchone()[0] + 101
+                while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? AND institution_id = ?", (f"EMP-{n}", actor.institution_id)).fetchone():
                     n += 1
                 emp = f"EMP-{n}"
             temp_password = generate_temp_password()
             fid = new_id("fac")
             uid = f"usr-{fid}"
             conn.execute(
-                "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,1,?)",
-                (uid, item.name.strip(), email, "FACULTY", hash_password(temp_password), now_iso()),
+                "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at, institution_id) VALUES (?,?,?,?,?,1,?,?)",
+                (uid, item.name.strip(), email, "FACULTY", hash_password(temp_password), now_iso(), actor.institution_id),
             )
             conn.execute(
-                "INSERT INTO faculty VALUES (?,?,?,?,?,?,?,NULL)",
-                (fid, uid, item.name.strip(), email, item.department_id, emp, (item.designation or "").strip() or "Assistant Professor"),
+                "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id) VALUES (?,?,?,?,?,?,?,NULL,?)",
+                (fid, uid, item.name.strip(), email, item.department_id, emp, (item.designation or "").strip() or "Assistant Professor", actor.institution_id),
             )
             credentials.append({"name": item.name.strip(), "login_id": emp, "email": email, "temp_password": temp_password})
             added += 1
@@ -320,7 +324,7 @@ def update_faculty(faculty_id: str, body: FacultyPatch, actor: Actor = Depends(c
     require_roles(actor, "ADMIN")
     changes = body.model_dump(exclude_none=True)
     with transaction() as conn:
-        fac = row(conn.execute("SELECT * FROM faculty WHERE id = ?", (faculty_id,)).fetchone())
+        fac = row(conn.execute("SELECT * FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id)).fetchone())
         if not fac:
             raise HTTPException(404, "Faculty not found.")
         if "email" in changes:
@@ -372,9 +376,10 @@ class SubjectPatch(BaseModel):
 def add_subject(body: SubjectIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     sub = {"id": new_id("sub"), "name": body.name.strip(), "code": body.code.strip().upper(),
-           "credits": body.credits, "department_id": body.department_id, "semester": body.semester}
+           "credits": body.credits, "department_id": body.department_id, "semester": body.semester,
+           "institution_id": actor.institution_id}
     with transaction() as conn:
-        conn.execute("INSERT INTO subjects (id, name, code, credits, department_id, semester) VALUES (:id, :name, :code, :credits, :department_id, :semester)", sub)
+        conn.execute("INSERT INTO subjects (id, name, code, credits, department_id, semester, institution_id) VALUES (:id, :name, :code, :credits, :department_id, :semester, :institution_id)", sub)
     return sub
 
 
@@ -399,7 +404,7 @@ def import_syllabi(body: SyllabusImport, actor: Actor = Depends(current_actor)):
             if not code or not syllabus:
                 raise HTTPException(400, f"Row {index}: subject code and syllabus are required.")
             matches = conn.execute(
-                "SELECT id FROM subjects WHERE UPPER(TRIM(code)) = UPPER(?)", (code,),
+                "SELECT id FROM subjects WHERE UPPER(TRIM(code)) = UPPER(?) AND institution_id = ?", (code, actor.institution_id),
             ).fetchall()
             if len(matches) != 1:
                 raise HTTPException(400, f"Row {index}: subject code {code} must match exactly one subject.")
@@ -421,7 +426,7 @@ def update_subject(subject_id: str, body: SubjectPatch, actor: Actor = Depends(c
     with transaction() as conn:
         if changes:
             sets = ", ".join(f"{k} = ?" for k in changes)
-            if conn.execute(f"UPDATE subjects SET {sets} WHERE id = ?", (*changes.values(), subject_id)).rowcount == 0:
+            if conn.execute(f"UPDATE subjects SET {sets} WHERE id = ? AND institution_id = ?", (*changes.values(), subject_id, actor.institution_id)).rowcount == 0:
                 raise HTTPException(404, "Subject not found.")
     return {"ok": True}
 
@@ -430,9 +435,9 @@ def update_subject(subject_id: str, body: SubjectPatch, actor: Actor = Depends(c
 def remove_subject(subject_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     with transaction() as conn:
-        if conn.execute("SELECT 1 FROM classes WHERE subject_id = ?", (subject_id,)).fetchone():
+        if conn.execute("SELECT 1 FROM classes WHERE subject_id = ? AND institution_id = ?", (subject_id, actor.institution_id)).fetchone():
             raise HTTPException(409, "Subject is still used by a class. Remove or reassign those classes first.")
-        conn.execute("DELETE FROM subjects WHERE id = ?", (subject_id,))
+        conn.execute("DELETE FROM subjects WHERE id = ? AND institution_id = ?", (subject_id, actor.institution_id))
     return {"ok": True}
 
 
@@ -459,13 +464,14 @@ class ClassPatch(BaseModel):
     day_of_week: str | None = Field(default=None, max_length=20)
 
 
-def _insert_class(conn, data: dict) -> dict:
-    data = {**data, "id": new_id("cls"), "division": data["division"].strip().upper()}
-    if not conn.execute("SELECT 1 FROM subjects WHERE id = ?", (data["subject_id"],)).fetchone():
+def _insert_class(conn, data: dict, institution_id: str = DEFAULT_INSTITUTION_ID) -> dict:
+    data = {**data, "id": new_id("cls"), "division": data["division"].strip().upper(), "institution_id": institution_id}
+    if not conn.execute("SELECT 1 FROM subjects WHERE id = ? AND institution_id = ?", (data["subject_id"], institution_id)).fetchone():
         raise HTTPException(400, "Unknown subject.")
     conn.execute(
-        """INSERT INTO classes VALUES (:id, :subject_id, :faculty_id, :semester, :division, :room,
-           :schedule_time, :day_of_week)""",
+        """INSERT INTO classes(id, subject_id, faculty_id, semester, division, room, schedule_time, day_of_week, institution_id)
+           VALUES (:id, :subject_id, :faculty_id, :semester, :division, :room,
+           :schedule_time, :day_of_week, :institution_id)""",
         data,
     )
     enroll_cohort_in_class(conn, data)
@@ -485,7 +491,7 @@ def add_class(body: ClassIn, actor: Actor = Depends(current_actor)):
     data = body.model_dump()
     data["faculty_id"] = _faculty_for_new_class(actor, body.faculty_id)
     with transaction() as conn:
-        return _insert_class(conn, data)
+        return _insert_class(conn, data, actor.institution_id)
 
 
 @router.patch("/classes/{class_id}")
@@ -532,7 +538,7 @@ def bulk_import_classes(body: BulkClassesIn, actor: Actor = Depends(current_acto
                 "DELETE FROM classes WHERE faculty_id = ? AND id NOT IN (SELECT DISTINCT class_id FROM sessions)",
                 (faculty_id,),
             )
-        created = [_insert_class(conn, {**c.model_dump(), "faculty_id": faculty_id}) for c in body.classes]
+        created = [_insert_class(conn, {**c.model_dump(), "faculty_id": faculty_id}, actor.institution_id) for c in body.classes]
     return {"count": len(created)}
 
 
@@ -614,7 +620,7 @@ def _pair_conflicts(a: dict, b: dict) -> list[dict]:
 def list_timetable_conflicts(actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction(write=False) as conn:
-        all_classes = rows(conn.execute("SELECT * FROM classes").fetchall())
+        all_classes = rows(conn.execute("SELECT * FROM classes WHERE institution_id = ?", (actor.institution_id,)).fetchall())
     conflicts: list[dict] = []
     for i in range(len(all_classes)):
         for j in range(i + 1, len(all_classes)):
@@ -633,7 +639,7 @@ class ConflictCheckIn(BaseModel):
 def check_timetable_conflicts(body: ConflictCheckIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
     with transaction(write=False) as conn:
-        existing = rows(conn.execute("SELECT * FROM classes").fetchall())
+        existing = rows(conn.execute("SELECT * FROM classes WHERE institution_id = ?", (actor.institution_id,)).fetchall())
     if body.exclude_class_id:
         existing = [c for c in existing if c["id"] != body.exclude_class_id]
     conflicts: list[dict] = []
@@ -658,8 +664,11 @@ class SettingsIn(BaseModel):
 @router.put("/settings")
 def update_settings(body: SettingsIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    val = round(body.min_attendance_threshold, 4)
     with transaction() as conn:
-        set_setting(conn, "min_attendance_threshold", round(body.min_attendance_threshold, 4))
+        conn.execute("UPDATE institutions SET min_attendance_threshold = ? WHERE id = ?", (val, actor.institution_id))
+        if actor.institution_id == DEFAULT_INSTITUTION_ID:
+            set_setting(conn, "min_attendance_threshold", val)
     return body.model_dump()
 
 
@@ -690,13 +699,13 @@ def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_act
     with transaction() as conn:
         targets: list[tuple[dict, str]] = []
         for sid in dict.fromkeys(body.student_ids):
-            stu = row(conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone())
+            stu = row(conn.execute("SELECT * FROM students WHERE id = ? AND institution_id = ?", (sid, actor.institution_id)).fetchone())
             if not stu:
                 continue
             new_div = (body.target_division or stu["division"]).strip().upper()
             has_classes = conn.execute(
-                "SELECT 1 FROM classes WHERE semester = ? AND UPPER(division) = ?",
-                (body.target_semester, new_div),
+                "SELECT 1 FROM classes WHERE semester = ? AND UPPER(division) = ? AND institution_id = ?",
+                (body.target_semester, new_div, actor.institution_id),
             ).fetchone()
             if not has_classes:
                 raise HTTPException(
@@ -742,20 +751,20 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
         raise HTTPException(400, "End date must be on or after the effective date.")
     prev_end = (date.fromisoformat(body.effective_date) - timedelta(days=1)).isoformat()
     with transaction() as conn:
-        if not conn.execute("SELECT 1 FROM students WHERE id = ?", (student_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Student not found.")
-        if not conn.execute("SELECT 1 FROM classes WHERE id = ?", (body.to_class_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM classes WHERE id = ? AND institution_id = ?", (body.to_class_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Destination class not found.")
         if body.end_date:
             # Temporary transfer: store both suspension and destination periods separately so multiple visits never overwrite earlier ones.
             ts = now_iso()
             conn.execute(
-                "INSERT INTO enrollment_suspensions(id, student_id, class_id, suspended_from, suspended_to, created_at) VALUES (?,?,?,?,?,?)",
-                (new_id("susp"), student_id, body.from_class_id, body.effective_date, body.end_date, ts),
+                "INSERT INTO enrollment_suspensions(id, student_id, class_id, suspended_from, suspended_to, created_at, institution_id) VALUES (?,?,?,?,?,?,?)",
+                (new_id("susp"), student_id, body.from_class_id, body.effective_date, body.end_date, ts, actor.institution_id),
             )
             conn.execute(
-                "INSERT INTO enrollment_periods(id, student_id, class_id, effective_from, effective_to, created_at) VALUES (?,?,?,?,?,?)",
-                (new_id("ep"), student_id, body.to_class_id, body.effective_date, body.end_date, ts),
+                "INSERT INTO enrollment_periods(id, student_id, class_id, effective_from, effective_to, created_at, institution_id) VALUES (?,?,?,?,?,?,?)",
+                (new_id("ep"), student_id, body.to_class_id, body.effective_date, body.end_date, ts, actor.institution_id),
             )
         else:
             conn.execute(
@@ -763,14 +772,14 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
                 (prev_end, student_id, body.from_class_id),
             )
             conn.execute(
-                """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to, suspended_from, suspended_to)
-                   VALUES (?,?,?,?,?,NULL,NULL)
+                """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to, suspended_from, suspended_to, institution_id)
+                   VALUES (?,?,?,?,?,NULL,NULL,?)
                    ON CONFLICT(student_id, class_id) DO UPDATE SET
                      effective_from = excluded.effective_from,
                      effective_to = excluded.effective_to,
                      suspended_from = NULL,
                      suspended_to = NULL""",
-                (new_id("enr"), student_id, body.to_class_id, body.effective_date, body.end_date),
+                (new_id("enr"), student_id, body.to_class_id, body.effective_date, body.end_date, actor.institution_id),
             )
         log_audit(
             conn,
@@ -789,17 +798,17 @@ def enroll_student_elective(student_id: str, body: StudentElectiveIn, actor: Act
     if body.effective_from and body.effective_to and body.effective_to < body.effective_from:
         raise HTTPException(400, "Effective end date must be on or after the start date.")
     with transaction() as conn:
-        if not conn.execute("SELECT 1 FROM students WHERE id = ?", (student_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Student not found.")
-        if not conn.execute("SELECT 1 FROM classes WHERE id = ?", (body.class_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM classes WHERE id = ? AND institution_id = ?", (body.class_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Elective class not found.")
         conn.execute(
-            """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to)
-               VALUES (?,?,?,?,?)
+            """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to, institution_id)
+               VALUES (?,?,?,?,?,?)
                ON CONFLICT(student_id, class_id) DO UPDATE SET
                  effective_from = excluded.effective_from,
                  effective_to = excluded.effective_to""",
-            (new_id("enr"), student_id, body.class_id, body.effective_from, body.effective_to),
+            (new_id("enr"), student_id, body.class_id, body.effective_from, body.effective_to, actor.institution_id),
         )
         log_audit(
             conn,
@@ -849,9 +858,14 @@ class TermUpdateIn(BaseModel):
 
 
 @router.get("/terms")
-def list_terms(_actor: Actor = Depends(current_actor)):
+def list_terms(actor: Actor = Depends(current_actor)):
     with transaction(write=False) as conn:
-        return rows(conn.execute("SELECT * FROM academic_terms ORDER BY start_date DESC, created_at DESC").fetchall())
+        return rows(
+            conn.execute(
+                "SELECT * FROM academic_terms WHERE institution_id = ? ORDER BY start_date DESC, created_at DESC",
+                (actor.institution_id,),
+            ).fetchall()
+        )
 
 
 @router.post("/terms")
@@ -866,12 +880,12 @@ def create_term(body: TermCreateIn, actor: Actor = Depends(current_actor)):
     with transaction() as conn:
         if body.activate:
             conn.execute(
-                "UPDATE academic_terms SET status = 'CLOSED', closed_at = COALESCE(closed_at, ?) WHERE status = 'ACTIVE'",
-                (ts,),
+                "UPDATE academic_terms SET status = 'CLOSED', closed_at = COALESCE(closed_at, ?) WHERE status = 'ACTIVE' AND institution_id = ?",
+                (ts, actor.institution_id),
             )
         conn.execute(
-            "INSERT INTO academic_terms(id, name, start_date, end_date, status, closed_at, created_at) VALUES (?,?,?,?,?,?,?)",
-            (term_id, body.name.strip(), body.start_date, body.end_date, status, closed_at, ts),
+            "INSERT INTO academic_terms(id, name, start_date, end_date, status, closed_at, created_at, institution_id) VALUES (?,?,?,?,?,?,?,?)",
+            (term_id, body.name.strip(), body.start_date, body.end_date, status, closed_at, ts, actor.institution_id),
         )
         created = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
     return created
@@ -883,7 +897,7 @@ def update_term(term_id: str, body: TermUpdateIn, actor: Actor = Depends(current
     if body.start_date > body.end_date:
         raise HTTPException(400, "Term end date must be on or after the start date.")
     with transaction() as conn:
-        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (term_id, actor.institution_id)).fetchone())
         if not existing:
             raise HTTPException(404, "Term not found.")
         conn.execute(
@@ -898,7 +912,7 @@ def close_term(term_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     ts = now_iso()
     with transaction() as conn:
-        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (term_id, actor.institution_id)).fetchone())
         if not existing:
             raise HTTPException(404, "Term not found.")
         if existing["status"] == "CLOSED":
@@ -915,12 +929,12 @@ def activate_term(term_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     ts = now_iso()
     with transaction() as conn:
-        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ?", (term_id,)).fetchone())
+        existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (term_id, actor.institution_id)).fetchone())
         if not existing:
             raise HTTPException(404, "Term not found.")
         conn.execute(
-            "UPDATE academic_terms SET status = 'CLOSED', closed_at = COALESCE(closed_at, ?) WHERE status = 'ACTIVE' AND id != ?",
-            (ts, term_id),
+            "UPDATE academic_terms SET status = 'CLOSED', closed_at = COALESCE(closed_at, ?) WHERE status = 'ACTIVE' AND id != ? AND institution_id = ?",
+            (ts, term_id, actor.institution_id),
         )
         conn.execute(
             "UPDATE academic_terms SET status = 'ACTIVE', closed_at = NULL WHERE id = ?",
@@ -936,5 +950,8 @@ def download_backup(actor: Actor = Depends(current_actor)):
     tables: dict[str, list[dict]] = {}
     with transaction(write=False) as conn:
         for tbl in BACKUP_TABLES:
-            tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl}").fetchall())
+            if tbl == "settings":
+                tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl}").fetchall())
+            else:
+                tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl} WHERE institution_id = ?", (actor.institution_id,)).fetchall())
     return {"exported_at": now_iso(), "tables": tables}

@@ -13,7 +13,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from .db import now_iso, set_setting
+from .db import ensure_default_institution, now_iso, set_setting
 from .security import hash_password
 
 SEED_FILE = Path(__file__).with_name("seed_data.json")
@@ -21,6 +21,7 @@ SEED_FILE = Path(__file__).with_name("seed_data.json")
 DEMO_STUDENT_PASSWORD = "password123"
 DEMO_FACULTY_PASSWORD = "password123"
 DEMO_ADMIN_PASSWORD = "admin2026"
+DEMO_SUPERADMIN_PASSWORD = "superadmin2026"
 
 # Lectures held so far per class, and how many of them Aarav (stu-1) attended.
 CLASS_DISTRIBUTION = [
@@ -52,6 +53,7 @@ def _is_present(student: dict, session_num: int, total: int, aarav_present: int)
 
 
 def seed_database(conn: sqlite3.Connection) -> None:
+    ensure_default_institution(conn)
     data = json.loads(SEED_FILE.read_text())
     today = date.today()
     created = now_iso()
@@ -64,8 +66,13 @@ def seed_database(conn: sqlite3.Connection) -> None:
         ("usr-admin", "Dr. S. K. Kulkarni", "dean.academics@college.edu", "ADMIN",
          hash_password(DEMO_ADMIN_PASSWORD), created),
     )
+    conn.execute(
+        "INSERT INTO users(id, name, email, role, password_hash, created_at) VALUES (?,?,?,?,?,?)",
+        ("usr-superadmin", "Platform Super Admin", "superadmin@attendpulse.io", "SUPER_ADMIN",
+         hash_password(DEMO_SUPERADMIN_PASSWORD), created),
+    )
     for d in data["departments"]:
-        conn.execute("INSERT INTO departments VALUES (?,?,?)", (d["id"], d["name"], d["code"]))
+        conn.execute("INSERT INTO departments(id, name, code) VALUES (?,?,?)", (d["id"], d["name"], d["code"]))
     for s in data["subjects"]:
         conn.execute(
             "INSERT INTO subjects (id, name, code, credits, department_id, semester) VALUES (?,?,?,?,?,?)",
@@ -77,7 +84,7 @@ def seed_database(conn: sqlite3.Connection) -> None:
             (f["user_id"], f["name"], f["email"], "FACULTY", faculty_hash, created),
         )
         conn.execute(
-            "INSERT INTO faculty VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar) VALUES (?,?,?,?,?,?,?,?)",
             (f["id"], f["user_id"], f["name"], f["email"], f["department_id"], f["employee_id"],
              f["designation"], f.get("avatar")),
         )
@@ -87,13 +94,13 @@ def seed_database(conn: sqlite3.Connection) -> None:
             (s["user_id"], s["name"], s["email"], "STUDENT", s.get("avatar"), student_hash, created),
         )
         conn.execute(
-            "INSERT INTO students VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO students(id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (s["id"], s["user_id"], s["name"], s["email"], s["roll_number"], s["enrollment_number"],
              s["department_id"], s["semester"], s["division"], s.get("avatar")),
         )
     for c in data["classes"]:
         conn.execute(
-            "INSERT INTO classes VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO classes(id, subject_id, faculty_id, semester, division, room, schedule_time, day_of_week) VALUES (?,?,?,?,?,?,?,?)",
             (c["id"], c["subject_id"], c["faculty_id"], c["semester"], c["division"], c["room"],
              c["schedule_time"], c["day_of_week"]),
         )
@@ -141,7 +148,7 @@ def seed_database(conn: sqlite3.Connection) -> None:
         )
     for a in data["announcements"]:
         conn.execute(
-            "INSERT INTO announcements VALUES (?,?,?,?,?,?)",
+            "INSERT INTO announcements(id, title, content, date, category, author) VALUES (?,?,?,?,?,?)",
             (a["id"], a["title"], a["content"], a["date"], a["category"], a["author"]),
         )
 
@@ -186,7 +193,10 @@ def seed_database(conn: sqlite3.Connection) -> None:
          "Mandatory portal deadline for student hall ticket verification and detention clearance.",
          "2026-11-30", "2026-11-30", "ACADEMIC_DEADLINE", 0, "Controller of Examinations"),
     ]
-    conn.executemany("INSERT INTO academic_events VALUES (?,?,?,?,?,?,?,?)", events)
+    conn.executemany(
+        "INSERT INTO academic_events(id, title, description, start_date, end_date, type, affects_attendance, created_by) VALUES (?,?,?,?,?,?,?,?)",
+        events,
+    )
 
     extras = [
         ("extra-1", "cls-dbms-3a", "fac-1", d(2), "10:00 AM", "11:30 AM", "Lab 301",
@@ -194,7 +204,10 @@ def seed_database(conn: sqlite3.Connection) -> None:
         ("extra-2", "cls-os-3a", "fac-2", d(4), "02:00 PM", "03:30 PM", "Room 204",
          "Process Scheduling Practice Problems", "Syllabus catch-up prior to Mid-Term assessments", 0),
     ]
-    conn.executemany("INSERT INTO extra_classes VALUES (?,?,?,?,?,?,?,?,?,?)", extras)
+    conn.executemany(
+        "INSERT INTO extra_classes(id, class_id, faculty_id, date, start_time, end_time, room, topic, reason, is_conducted) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        extras,
+    )
 
     set_setting(conn, "min_attendance_threshold", 0.75)
 

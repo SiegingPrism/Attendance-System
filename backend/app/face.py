@@ -158,8 +158,10 @@ def find_duplicate(conn: sqlite3.Connection, student_id: str, samples: np.ndarra
     """Name of another student whose enrolled face matches these samples, if any."""
     for r in conn.execute(
         """SELECT f.descriptors, s.name, s.roll_number, s.semester, s.division FROM face_profiles f
-           JOIN students s ON s.id = f.student_id WHERE f.student_id != ?""",
-        (student_id,),
+           JOIN students s ON s.id = f.student_id
+           WHERE f.student_id != ?
+             AND s.institution_id = COALESCE((SELECT institution_id FROM students WHERE id = ?), 'inst-default')""",
+        (student_id, student_id),
     ):
         other = np.asarray(json.loads(r["descriptors"]), dtype=np.float32).reshape(-1, DESCRIPTOR_LEN)
         if other.size and float(np.linalg.norm(samples[:, None, :] - other[None, :, :], axis=2).min()) < DUPLICATE_FACE_DISTANCE:
