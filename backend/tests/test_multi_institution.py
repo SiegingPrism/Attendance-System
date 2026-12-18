@@ -252,7 +252,9 @@ def test_three_institutions_e2e_hardening(server):
 
     # Simultaneous attendance sessions across School A and College B
     fa_client = _login_with_code("EMP-900", fac_a.json()["temp_password"], "FACULTY", "SCHOOLA")
+    assert fa_client.post("/api/auth/change-password", json={"current_password": fac_a.json()["temp_password"], "new_password": "FacultyA-Password!1"}).status_code == 200
     fb_client = _login_with_code("EMP-900", fac_b.json()["temp_password"], "FACULTY", "COLLEGEB")
+    assert fb_client.post("/api/auth/change-password", json={"current_password": fac_b.json()["temp_password"], "new_password": "FacultyB-Password!1"}).status_code == 200
 
     s_a = fa_client.post("/api/sessions", json={"class_id": cls_a2["id"], "topic": "Linear Equations", "mode": "QR"})
     s_b = fb_client.post("/api/sessions", json={"class_id": cls_b["id"], "topic": "Laplace", "mode": "QR"})
@@ -275,6 +277,7 @@ def test_three_institutions_e2e_hardening(server):
 
     # Parent link works for School A and is blocked when College C is suspended
     sa_student = _login_with_code("REG-001", stu_a.json()["temp_password"], "STUDENT", "SCHOOLA")
+    assert sa_student.post("/api/auth/change-password", json={"current_password": stu_a.json()["temp_password"], "new_password": "StudentA-Password!1"}).status_code == 200
     p_a_res = sa_student.post(f"/api/students/{stu_a.json()['student']['id']}/parent-link", json={"label": "Parent A"})
     assert p_a_res.status_code == 200, p_a_res.text
     p_a = p_a_res.json()
@@ -284,6 +287,7 @@ def test_three_institutions_e2e_hardening(server):
     assert p_sum_a.json()["overall"]["threshold_pct"] == 85
 
     sc_student = _login_with_code("REG-001", stu_c.json()["temp_password"], "STUDENT", "COLLEGEC")
+    assert sc_student.post("/api/auth/change-password", json={"current_password": stu_c.json()["temp_password"], "new_password": "StudentC-Password!1"}).status_code == 200
     p_c_res = sc_student.post(f"/api/students/{stu_c.json()['student']['id']}/parent-link", json={"label": "Parent C"})
     assert p_c_res.status_code == 200, p_c_res.text
     p_c = p_c_res.json()
@@ -386,3 +390,75 @@ def test_legacy_sqlite_migration_and_production_bootstrap(tmp_path):
             assert sa_row["must_change_password"] == 1
     finally:
         settings.db_path = orig_db_path
+
+
+def test_sqlite_migration_rolls_back_on_rename_failure(tmp_path):
+    import sqlite3
+    import pytest
+    from app.db import _migrate_legacy_sqlite_tables
+
+    legacy_db = tmp_path / "rollback.db"
+    conn = sqlite3.connect(legacy_db, isolation_level=None)
+    conn.executescript("""
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN')),
+            avatar TEXT,
+            password_hash TEXT NOT NULL,
+            must_change_password INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            institution_id TEXT NOT NULL DEFAULT 'inst-default'
+        );
+        INSERT INTO users VALUES ('u-keep', 'Keep User', 'keep@school.edu', 'ADMIN', NULL, 'h1', 0, '2026-01-01', 'inst-default');
+    """)
+
+    class _FailingRenameConn:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self, sql, params=()):
+            if "ALTER TABLE _new_users RENAME TO users" in sql:
+                raise sqlite3.OperationalError("simulated rename failure")
+            return self._inner.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    with pytest.raises(sqlite3.OperationalError, match="simulated rename failure"):
+        _migrate_legacy_sqlite_tables(_FailingRenameConn(conn))
+
+    # Original users table and row must still be intact; _new_users must be rolled back.
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "users" in tables
+    assert "_new_users" not in tables
+    row_keep = conn.execute("SELECT id, email FROM users WHERE id = 'u-keep'").fetchone()
+    assert row_keep == ("u-keep", "keep@school.edu")
+    conn.close()
+
+
+def test_mandatory_password_change_enforcement(server):
+    admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    created = admin.post(
+        "/api/students",
+        json={"name": "Must Change User", "roll_number": "98", "enrollment_number": "EN-MCP-98", "semester": 3, "division": "A"},
+    )
+    assert created.status_code == 200, created.text
+    temp_pw = created.json()["temp_password"]
+    stu_id = created.json()["student"]["id"]
+
+    # Login with temporary password (must_change_password=1)
+    c1 = _login_with_code("EN-MCP-98", temp_pw, "STUDENT")
+    assert c1.get("/api/state").status_code == 403
+    assert c1.post(f"/api/students/{stu_id}/parent-link", json={"label": "Parent"}).status_code == 403
+    me = c1.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["user"]["must_change_password"] is True
+    assert c1.post("/api/auth/logout").status_code == 200
+
+    # Log in again, change password, then verify full access is restored
+    c2 = _login_with_code("EN-MCP-98", temp_pw, "STUDENT")
+    cp = c2.post("/api/auth/change-password", json={"current_password": temp_pw, "new_password": "NewStrongPassword!98"})
+    assert cp.status_code == 200, cp.text
+    assert c2.get("/api/state").status_code == 200

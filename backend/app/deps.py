@@ -65,6 +65,13 @@ def load_actor(conn: sqlite3.Connection, user_id: str) -> Actor | None:
     return actor
 
 
+_PASSWORD_CHANGE_ALLOWED_PATHS = {
+    "/api/auth/me",
+    "/api/auth/logout",
+    "/api/auth/change-password",
+}
+
+
 def current_actor(request: Request) -> Actor:
     token = _raw_token(request)
     if not token:
@@ -83,6 +90,8 @@ def current_actor(request: Request) -> Actor:
         raise HTTPException(401, "Account no longer exists.")
     if not actor.is_super_admin and actor.institution and actor.institution.get("status") == "SUSPENDED":
         raise HTTPException(403, "This institution is currently suspended.")
+    if actor.user.get("must_change_password") and request.url.path not in _PASSWORD_CHANGE_ALLOWED_PATHS:
+        raise HTTPException(403, "Password change required before continuing.")
     if actor.role == "STUDENT" and not actor.student:
         raise HTTPException(403, "Student profile missing for this account.")
     if actor.role == "FACULTY" and not actor.faculty:

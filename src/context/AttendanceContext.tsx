@@ -380,6 +380,36 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setAuthStatus('anonymous');
         return;
       }
+      if (err instanceof ApiError && err.status === 403) {
+        try {
+          const me = await api<ServerState['me'] & { institution?: Institution | null }>('GET', '/api/auth/me');
+          if (me.user?.must_change_password) {
+            setData({
+              me: { user: me.user, student_id: me.student_id, faculty_id: me.faculty_id },
+              institution: me.institution ?? null,
+              users: [],
+              departments: [],
+              subjects: [],
+              faculty: [],
+              students: [],
+              classes: [],
+              enrollments: [],
+              sessions: [],
+              records: [],
+              correction_requests: [],
+              leave_applications: [],
+              academic_events: [],
+              extra_classes: [],
+              announcements: [],
+              settings: { min_attendance_threshold: 0.75 },
+            });
+            setAuthStatus('authenticated');
+            return;
+          }
+        } catch {
+          // Fall through to normal 403 handling.
+        }
+      }
       if (authStatusRef.current === 'loading') setAuthStatus('anonymous');
       throw err;
     }

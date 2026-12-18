@@ -607,9 +607,9 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
         return
 
     conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("BEGIN IMMEDIATE")
     try:
-        with conn:
-            if rebuild_users:
+        if rebuild_users:
                 conn.execute("DROP TABLE IF EXISTS _new_users")
                 conn.execute("""
                     CREATE TABLE _new_users (
@@ -634,57 +634,61 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
                 conn.execute("DROP TABLE users")
                 conn.execute("ALTER TABLE _new_users RENAME TO users")
 
-            if rebuild_faculty:
-                conn.execute("DROP TABLE IF EXISTS _new_faculty")
-                conn.execute("""
-                    CREATE TABLE _new_faculty (
-                        id TEXT PRIMARY KEY,
-                        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-                        name TEXT NOT NULL,
-                        email TEXT NOT NULL,
-                        department_id TEXT,
-                        employee_id TEXT NOT NULL COLLATE NOCASE,
-                        designation TEXT NOT NULL DEFAULT 'Assistant Professor',
-                        avatar TEXT,
-                        institution_id TEXT NOT NULL DEFAULT 'inst-default',
-                        UNIQUE (institution_id, employee_id)
-                    )
-                """)
-                conn.execute("""
-                    INSERT INTO _new_faculty (id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id)
-                    SELECT id, user_id, name, email, department_id, employee_id, designation, avatar,
-                           COALESCE(institution_id, 'inst-default')
-                    FROM faculty
-                """)
-                conn.execute("DROP TABLE faculty")
-                conn.execute("ALTER TABLE _new_faculty RENAME TO faculty")
+        if rebuild_faculty:
+            conn.execute("DROP TABLE IF EXISTS _new_faculty")
+            conn.execute("""
+                CREATE TABLE _new_faculty (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    department_id TEXT,
+                    employee_id TEXT NOT NULL COLLATE NOCASE,
+                    designation TEXT NOT NULL DEFAULT 'Assistant Professor',
+                    avatar TEXT,
+                    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                    UNIQUE (institution_id, employee_id)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO _new_faculty (id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id)
+                SELECT id, user_id, name, email, department_id, employee_id, designation, avatar,
+                       COALESCE(institution_id, 'inst-default')
+                FROM faculty
+            """)
+            conn.execute("DROP TABLE faculty")
+            conn.execute("ALTER TABLE _new_faculty RENAME TO faculty")
 
-            if rebuild_students:
-                conn.execute("DROP TABLE IF EXISTS _new_students")
-                conn.execute("""
-                    CREATE TABLE _new_students (
-                        id TEXT PRIMARY KEY,
-                        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-                        name TEXT NOT NULL,
-                        email TEXT NOT NULL,
-                        roll_number TEXT NOT NULL,
-                        enrollment_number TEXT NOT NULL COLLATE NOCASE,
-                        department_id TEXT,
-                        semester INTEGER NOT NULL,
-                        division TEXT NOT NULL,
-                        avatar TEXT,
-                        institution_id TEXT NOT NULL DEFAULT 'inst-default',
-                        UNIQUE (institution_id, enrollment_number)
-                    )
-                """)
-                conn.execute("""
-                    INSERT INTO _new_students (id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id)
-                    SELECT id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar,
-                           COALESCE(institution_id, 'inst-default')
-                    FROM students
-                """)
-                conn.execute("DROP TABLE students")
-                conn.execute("ALTER TABLE _new_students RENAME TO students")
+        if rebuild_students:
+            conn.execute("DROP TABLE IF EXISTS _new_students")
+            conn.execute("""
+                CREATE TABLE _new_students (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    roll_number TEXT NOT NULL,
+                    enrollment_number TEXT NOT NULL COLLATE NOCASE,
+                    department_id TEXT,
+                    semester INTEGER NOT NULL,
+                    division TEXT NOT NULL,
+                    avatar TEXT,
+                    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                    UNIQUE (institution_id, enrollment_number)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO _new_students (id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id)
+                SELECT id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar,
+                       COALESCE(institution_id, 'inst-default')
+                FROM students
+            """)
+            conn.execute("DROP TABLE students")
+            conn.execute("ALTER TABLE _new_students RENAME TO students")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     finally:
         conn.execute("PRAGMA foreign_keys = ON")
 
