@@ -25,6 +25,7 @@ import { AdminClassTimetableModal } from './AdminClassTimetableModal';
 import { ManageSubjectsModal } from './ManageSubjectsModal';
 import { ManageStudentEnrollmentsModal } from './ManageStudentEnrollmentsModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
+import { RolesPermissionsTab } from './RolesPermissionsTab';
 import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
@@ -37,7 +38,7 @@ export const AdminDashboard: React.FC = () => {
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'AUDIT' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'ROLES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
   const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false);
@@ -431,6 +432,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'FACULTY',  label: terms.teacherLabelPlural, Icon: Users          },
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar       },
             { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`,     Icon: Calendar       },
+            { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert    },
             { id: 'AUDIT',    label: 'Audit Logs',         Icon: History        },
             { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings       },
           ] as const).map(({ id, label, Icon }) => (
@@ -1394,6 +1396,8 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {/* ── SETTINGS ── */}
+        {activeTab === 'ROLES' && <RolesPermissionsTab />}
+
         {activeTab === 'SETTINGS' && (
           <div className="grid-2">
             {/* Rules */}

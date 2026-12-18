@@ -22,6 +22,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
     currentRole,
     currentUser,
     currentInstitution,
+    memberships,
+    switchInstitution,
     currentStudent,
     isAuthenticated,
     logout,
@@ -124,6 +126,31 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               </div>
             </div>
           </div>
+
+          {/* Workspace Switcher for multi-institution accounts */}
+          {memberships.length > 1 && currentInstitution && (
+            <select
+              aria-label="Switch institution workspace"
+              value={currentInstitution.id}
+              onChange={(e) => void switchInstitution(e.target.value)}
+              style={{
+                padding: '0.3rem 0.55rem',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                background: 'var(--bg-white)',
+                color: 'var(--text-primary)',
+                cursor: 'pointer',
+              }}
+            >
+              {memberships.map((m) => (
+                <option key={m.institution_id} value={m.institution_id}>
+                  {m.institution_name} ({m.custom_role_name || m.role})
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Live session indicator (Faculty & Admin only — students shouldn't see faculty controls) */}
           {activeSession && currentRole !== 'STUDENT' && (

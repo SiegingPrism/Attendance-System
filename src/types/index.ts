@@ -15,6 +15,28 @@ export interface Institution {
   created_at?: string;
 }
 
+export interface InstitutionMembership {
+  id: string;
+  institution_id: string;
+  institution_name: string;
+  institution_code: string;
+  institution_type: InstitutionType;
+  role: UserRole;
+  custom_role_id?: string | null;
+  custom_role_name?: string | null;
+  is_default?: number;
+}
+
+export interface CustomRole {
+  id: string;
+  institution_id: string;
+  name: string;
+  description: string;
+  base_role: 'ADMIN' | 'FACULTY' | 'STUDENT';
+  permissions: string[];
+  created_at: string;
+}
+
 export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED';
 
 export type AttendanceMethod = 'QR' | 'MANUAL' | 'FACE';

@@ -27,6 +27,7 @@ import {
   FaceFrame,
   FaceIdentity,
   Institution,
+  InstitutionMembership,
   LeaveApplication,
   LectureOverride,
   StudentNotification,
@@ -51,7 +52,13 @@ import {
 import { calculateAttendanceMetrics, filterRecordsByTerm } from '../utils/attendanceCalc';
 
 interface ServerState {
-  me: { user: User; student_id: string | null; faculty_id: string | null };
+  me: {
+    user: User;
+    student_id: string | null;
+    faculty_id: string | null;
+    permissions?: string[];
+    memberships?: InstitutionMembership[];
+  };
   users: User[];
   departments: Department[];
   subjects: Subject[];
@@ -130,10 +137,14 @@ interface AttendanceContextType {
   currentUser: User;
   currentRole: UserRole;
   currentInstitution: Institution | null;
+  memberships: InstitutionMembership[];
+  permissions: string[];
   currentStudent: Student | null;
   currentFaculty: Faculty | null;
   login: (identifier: string, password: string, role?: UserRole, institutionCode?: string) => Promise<UserRole>;
   logout: () => Promise<void>;
+  switchInstitution: (institutionId: string) => Promise<void>;
+  acceptInvite: (code: string) => Promise<{ joined_institution_name: string }>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refresh: () => Promise<void>;
 
@@ -477,11 +488,30 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [mutate]
   );
 
+  const switchInstitution = useCallback(
+    async (institutionId: string) => {
+      await api('POST', '/api/auth/switch-institution', { institution_id: institutionId });
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const acceptInvite = useCallback(
+    async (code: string) => {
+      const res = await api<{ joined_institution_name: string }>('POST', '/api/auth/accept-invite', { code });
+      await refresh();
+      return res;
+    },
+    [refresh]
+  );
+
   // ── Derived identity ──────────────────────────────────────────────────────
 
   const currentUser = data?.me.user ?? EMPTY_USER;
   const currentRole: UserRole = currentUser.role;
   const currentInstitution = data?.institution ?? null;
+  const memberships = useMemo(() => data?.me.memberships ?? [], [data]);
+  const permissions = useMemo(() => data?.me.permissions ?? [], [data]);
 
   useEffect(() => {
     const color = currentInstitution?.primary_color;
@@ -1167,10 +1197,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     currentUser,
     currentRole,
     currentInstitution,
+    memberships,
+    permissions,
     currentStudent,
     currentFaculty,
     login,
     logout,
+    switchInstitution,
+    acceptInvite,
     changePassword,
     refresh,
     users: data?.users ?? [],

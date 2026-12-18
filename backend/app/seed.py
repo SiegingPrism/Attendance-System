@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .config import settings
-from .db import ensure_default_institution, now_iso, set_setting
+from .db import ensure_default_institution, ensure_user_memberships, now_iso, set_setting
 from .security import hash_password
 
 SEED_FILE = Path(__file__).with_name("seed_data.json")
@@ -234,6 +234,7 @@ def seed_database(conn: sqlite3.Connection) -> None:
     )
 
     set_setting(conn, "min_attendance_threshold", 0.75)
+    ensure_user_memberships(conn)
 
 
 def is_empty(conn: sqlite3.Connection) -> bool:

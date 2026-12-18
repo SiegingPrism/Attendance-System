@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..seed import DEMO_ADMIN_PASSWORD, DEMO_FACULTY_PASSWORD, DEMO_STUDENT_PASSWORD, DEMO_SUPERADMIN_PASSWORD
-from ..db import now_iso, transaction
+from ..db import new_id, now_iso, row, transaction
 from ..deps import Actor, current_actor, load_actor
 from ..security import (
     clear_login_failures, hash_password, hash_token, login_locked, new_session_token,
@@ -90,14 +90,20 @@ def login(body: LoginIn, request: Request, response: Response):
         raw, token_hash, expires = new_session_token()
         conn.execute("DELETE FROM auth_tokens WHERE expires_at < ?", (datetime.now(timezone.utc).isoformat(),))
         conn.execute(
-            "INSERT INTO auth_tokens(token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)",
-            (token_hash, user_id, now_iso(), expires),
+            "INSERT INTO auth_tokens(token_hash, user_id, created_at, expires_at, active_institution_id) VALUES (?,?,?,?,?)",
+            (token_hash, user_id, now_iso(), expires, actor.institution_id),
         )
     clear_login_failures(key)
     _set_cookie(response, raw)
-    return {"user": actor.user, "student_id": actor.student["id"] if actor.student else None,
-            "faculty_id": actor.faculty["id"] if actor.faculty else None,
-            "institution": actor.institution}
+    return {
+        "user": actor.user,
+        "student_id": actor.student["id"] if actor.student else None,
+        "faculty_id": actor.faculty["id"] if actor.faculty else None,
+        "institution": actor.institution,
+        "custom_role": actor.custom_role,
+        "permissions": sorted(actor.permissions),
+        "memberships": actor.memberships,
+    }
 
 
 @router.post("/logout")
@@ -112,9 +118,105 @@ def logout(request: Request, response: Response):
 
 @router.get("/me")
 def me(actor: Actor = Depends(current_actor)):
-    return {"user": actor.user, "student_id": actor.student["id"] if actor.student else None,
-            "faculty_id": actor.faculty["id"] if actor.faculty else None,
-            "institution": actor.institution}
+    return {
+        "user": actor.user,
+        "student_id": actor.student["id"] if actor.student else None,
+        "faculty_id": actor.faculty["id"] if actor.faculty else None,
+        "institution": actor.institution,
+        "custom_role": actor.custom_role,
+        "permissions": sorted(actor.permissions),
+        "memberships": actor.memberships,
+    }
+
+
+class SwitchInstitutionIn(BaseModel):
+    institution_id: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/switch-institution")
+def switch_institution(body: SwitchInstitutionIn, request: Request, actor: Actor = Depends(current_actor)):
+    token = request.cookies.get(settings.session_cookie)
+    if not token:
+        auth = request.headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not token:
+        raise HTTPException(401, "Not signed in.")
+    with transaction() as conn:
+        mem = row(
+            conn.execute(
+                """SELECT m.*, i.status AS institution_status
+                   FROM institution_memberships m
+                   JOIN institutions i ON i.id = m.institution_id
+                   WHERE m.user_id = ? AND m.institution_id = ? AND m.status = 'ACTIVE'""",
+                (actor.user["id"], body.institution_id),
+            ).fetchone()
+        )
+        if not mem:
+            raise HTTPException(403, "You do not have an active membership in that institution.")
+        if mem.get("institution_status") == "SUSPENDED" and not actor.is_super_admin:
+            raise HTTPException(403, "This institution is currently suspended.")
+        conn.execute(
+            "UPDATE auth_tokens SET active_institution_id = ? WHERE token_hash = ?",
+            (body.institution_id, hash_token(token)),
+        )
+        updated = load_actor(conn, actor.user["id"], body.institution_id)
+    return {
+        "user": updated.user,
+        "student_id": updated.student["id"] if updated.student else None,
+        "faculty_id": updated.faculty["id"] if updated.faculty else None,
+        "institution": updated.institution,
+        "custom_role": updated.custom_role,
+        "permissions": sorted(updated.permissions),
+        "memberships": updated.memberships,
+    }
+
+
+class AcceptInviteIn(BaseModel):
+    code: str = Field(min_length=4, max_length=40)
+
+
+@router.post("/accept-invite")
+def accept_invite(body: AcceptInviteIn, actor: Actor = Depends(current_actor)):
+    code = body.code.strip().upper()
+    with transaction() as conn:
+        inv = row(
+            conn.execute(
+                """SELECT inv.*, i.status AS institution_status, i.name AS institution_name
+                   FROM institution_invites inv
+                   JOIN institutions i ON i.id = inv.institution_id
+                   WHERE inv.code = ? COLLATE NOCASE""",
+                (code,),
+            ).fetchone()
+        )
+        if not inv or inv["expires_at"] <= now_iso():
+            raise HTTPException(404, "Invitation code is invalid or expired.")
+        if inv.get("institution_status") == "SUSPENDED":
+            raise HTTPException(403, "This institution is currently suspended.")
+        if inv["uses_count"] >= inv["max_uses"]:
+            raise HTTPException(409, "This invitation code has reached its maximum uses.")
+        existing = conn.execute(
+            "SELECT id FROM institution_memberships WHERE user_id = ? AND institution_id = ?",
+            (actor.user["id"], inv["institution_id"]),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE institution_memberships SET role = ?, custom_role_id = ?, status = 'ACTIVE' WHERE id = ?",
+                (inv["role"], inv.get("custom_role_id"), existing["id"]),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO institution_memberships
+                   (id, user_id, institution_id, role, custom_role_id, is_default, status, created_at)
+                   VALUES (?,?,?,?,?,0,'ACTIVE',?)""",
+                (new_id("mem"), actor.user["id"], inv["institution_id"], inv["role"], inv.get("custom_role_id"), now_iso()),
+            )
+        conn.execute("UPDATE institution_invites SET uses_count = uses_count + 1 WHERE id = ?", (inv["id"],))
+        updated = load_actor(conn, actor.user["id"], actor.institution_id)
+    return {
+        "joined_institution_id": inv["institution_id"],
+        "joined_institution_name": inv["institution_name"],
+        "memberships": updated.memberships,
+    }
 
 
 @router.post("/change-password")

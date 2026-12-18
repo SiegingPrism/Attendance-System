@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS users (
     must_change_password INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     institution_id TEXT NOT NULL DEFAULT 'inst-default',
+    custom_role_id TEXT,
     UNIQUE (institution_id, email)
 );
 
@@ -53,7 +54,8 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
+    expires_at TEXT NOT NULL,
+    active_institution_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS departments (
@@ -338,6 +340,44 @@ CREATE TABLE IF NOT EXISTS enrollment_periods (
     created_at TEXT NOT NULL,
     institution_id TEXT NOT NULL DEFAULT 'inst-default'
 );
+
+CREATE TABLE IF NOT EXISTS custom_roles (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    base_role TEXT NOT NULL CHECK (base_role IN ('ADMIN','FACULTY','STUDENT')),
+    permissions TEXT NOT NULL DEFAULT '[]',
+    is_system INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS institution_memberships (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN','SUPER_ADMIN')),
+    custom_role_id TEXT,
+    department_id TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','SUSPENDED')),
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, institution_id)
+);
+
+CREATE TABLE IF NOT EXISTS institution_invites (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN')),
+    custom_role_id TEXT,
+    expires_at TEXT NOT NULL,
+    max_uses INTEGER NOT NULL DEFAULT 25,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -532,7 +572,8 @@ def transaction(write: bool = True) -> Iterator[Any]:
 # Columns added after the first release; created on older databases at startup.
 _INST_COL = {"institution_id": "TEXT NOT NULL DEFAULT 'inst-default'"}
 _ADDED_COLUMNS = {
-    "users": {**_INST_COL},
+    "users": {**_INST_COL, "custom_role_id": "TEXT"},
+    "auth_tokens": {"active_institution_id": "TEXT"},
     "departments": {**_INST_COL},
     "subjects": {"syllabus": "TEXT", **_INST_COL},
     "faculty": {**_INST_COL},
@@ -622,13 +663,16 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
                         must_change_password INTEGER NOT NULL DEFAULT 0,
                         created_at TEXT NOT NULL,
                         institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                        custom_role_id TEXT,
                         UNIQUE (institution_id, email)
                     )
                 """)
-                conn.execute("""
-                    INSERT INTO _new_users (id, name, email, role, avatar, password_hash, must_change_password, created_at, institution_id)
+                user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+                custom_role_expr = "custom_role_id" if "custom_role_id" in user_cols else "NULL"
+                conn.execute(f"""
+                    INSERT INTO _new_users (id, name, email, role, avatar, password_hash, must_change_password, created_at, institution_id, custom_role_id)
                     SELECT id, name, email, role, avatar, password_hash, must_change_password, created_at,
-                           COALESCE(institution_id, 'inst-default')
+                           COALESCE(institution_id, 'inst-default'), {custom_role_expr}
                     FROM users
                 """)
                 conn.execute("DROP TABLE users")
@@ -693,6 +737,32 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def ensure_user_memberships(conn: Any) -> None:
+    """Backfill institution_memberships for any users lacking a row for their home institution."""
+    missing = conn.execute(
+        """SELECT u.id, u.institution_id, u.role, u.custom_role_id, u.created_at
+           FROM users u
+           WHERE NOT EXISTS (
+               SELECT 1 FROM institution_memberships m
+               WHERE m.user_id = u.id AND m.institution_id = COALESCE(u.institution_id, 'inst-default')
+           )"""
+    ).fetchall()
+    for r in missing:
+        conn.execute(
+            """INSERT OR IGNORE INTO institution_memberships
+               (id, user_id, institution_id, role, custom_role_id, is_default, status, created_at)
+               VALUES (?,?,?,?,?,1,'ACTIVE',?)""",
+            (
+                new_id("mem"),
+                r["id"],
+                r["institution_id"] or DEFAULT_INSTITUTION_ID,
+                r["role"],
+                r["custom_role_id"],
+                r["created_at"] or now_iso(),
+            ),
+        )
+
+
 def init_schema() -> None:
     if use_postgres():
         schema_path = PROJECT_DIR / "supabase" / "schema.sql"
@@ -703,6 +773,7 @@ def init_schema() -> None:
                 if stmt:
                     conn._conn.execute(stmt)
             ensure_default_institution(conn)
+            ensure_user_memberships(conn)
         return
 
     conn = connect()
@@ -717,6 +788,7 @@ def init_schema() -> None:
         for idx_sql in _INST_INDEXES:
             conn.execute(idx_sql)
         ensure_default_institution(conn)
+        ensure_user_memberships(conn)
     finally:
         conn.close()
 

@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
-from ..db import DEFAULT_INSTITUTION_ID, new_id, now_iso, row, rows, transaction
+from ..db import DEFAULT_INSTITUTION_ID, ensure_user_memberships, new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_roles
 from ..security import hash_password
 from ..services import log_audit
@@ -109,6 +109,7 @@ def create_institution(body: CreateInstitutionIn, actor: Actor = Depends(current
             (admin_id, body.admin_name.strip(), admin_email, "ADMIN", hash_password(body.admin_password), ts, inst_id),
         )
         log_audit(conn, actor, "INSTITUTION_CREATED", reason=f"{body.name.strip()} ({code}, {body.institution_type})", institution_id=inst_id)
+        ensure_user_memberships(conn)
         created = row(conn.execute("SELECT * FROM institutions WHERE id = ?", (inst_id,)).fetchone())
     return {"institution": created, "admin_email": admin_email}
 
@@ -150,4 +151,5 @@ def assign_institution_admin(institution_id: str, body: AssignAdminIn, actor: Ac
             (uid, body.name.strip(), email, "ADMIN", hash_password(body.password), now_iso(), institution_id),
         )
         log_audit(conn, actor, "INSTITUTION_ADMIN_ASSIGNED", reason=f"{body.name.strip()} ({email})", institution_id=institution_id)
+        ensure_user_memberships(conn)
     return {"id": uid, "name": body.name.strip(), "email": email, "institution_id": institution_id}

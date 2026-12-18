@@ -365,3 +365,44 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_inst_emp ON faculty(institution_id,
 CREATE UNIQUE INDEX IF NOT EXISTS uq_students_inst_enroll ON students(institution_id, LOWER(enrollment_number));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_departments_inst_code ON departments(institution_id, LOWER(code));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_subjects_inst_code ON subjects(institution_id, LOWER(code));
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_role_id TEXT;
+ALTER TABLE auth_tokens ADD COLUMN IF NOT EXISTS active_institution_id TEXT;
+
+CREATE TABLE IF NOT EXISTS custom_roles (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    base_role TEXT NOT NULL CHECK (base_role IN ('ADMIN', 'FACULTY', 'STUDENT')),
+    permissions TEXT NOT NULL DEFAULT '[]',
+    is_system INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS institution_memberships (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN', 'SUPER_ADMIN')),
+    custom_role_id TEXT,
+    department_id TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'SUSPENDED')),
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, institution_id)
+);
+
+CREATE TABLE IF NOT EXISTS institution_invites (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    code CITEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN')),
+    custom_role_id TEXT,
+    expires_at TEXT NOT NULL,
+    max_uses INTEGER NOT NULL DEFAULT 25,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);

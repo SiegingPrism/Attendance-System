@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
 from .. import face
-from ..db import DEFAULT_INSTITUTION_ID, use_postgres, new_id, now_iso, row, rows, set_setting, transaction
-from ..deps import Actor, current_actor, require_class_access, require_roles
+from ..db import DEFAULT_INSTITUTION_ID, ensure_user_memberships, use_postgres, new_id, now_iso, row, rows, set_setting, transaction
+from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles
 from ..security import generate_temp_password, hash_password
 from ..config import settings
 from ..seed import seed_database, wipe
@@ -132,8 +132,10 @@ def enroll_portrait(student_id: str, body: PortraitIn, actor: Actor = Depends(cu
 @router.post("/students")
 def add_student(body: RegistrationIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     with transaction() as conn:
         stu, temp_password = _create_student(conn, body, actor.institution_id)
+        ensure_user_memberships(conn)
         if body.portrait:
             _save_portrait(conn, actor, stu["id"], body.portrait)
             stu["face_registered"] = True
@@ -271,6 +273,7 @@ def add_faculty(body: FacultyIn, actor: Actor = Depends(current_actor)):
             "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id) VALUES (:id, :user_id, :name, :email, :department_id, :employee_id, :designation, :avatar, :institution_id)",
             fac,
         )
+        ensure_user_memberships(conn)
     return {"faculty": fac, "temp_password": temp_password}
 
 
@@ -319,6 +322,7 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
             )
             credentials.append({"name": item.name.strip(), "login_id": emp, "email": email, "temp_password": temp_password})
             added += 1
+        ensure_user_memberships(conn)
     return {"added": added, "skipped": skipped, "credentials": credentials}
 
 
@@ -378,6 +382,7 @@ class SubjectPatch(BaseModel):
 @router.post("/subjects")
 def add_subject(body: SubjectIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "classes.manage")
     sub = {"id": new_id("sub"), "name": body.name.strip(), "code": body.code.strip().upper(),
            "credits": body.credits, "department_id": body.department_id, "semester": body.semester,
            "institution_id": actor.institution_id}
@@ -667,6 +672,7 @@ class SettingsIn(BaseModel):
 @router.put("/settings")
 def update_settings(body: SettingsIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "settings.manage")
     val = round(body.min_attendance_threshold, 4)
     with transaction() as conn:
         conn.execute("UPDATE institutions SET min_attendance_threshold = ? WHERE id = ?", (val, actor.institution_id))
@@ -950,6 +956,7 @@ def activate_term(term_id: str, actor: Actor = Depends(current_actor)):
 def download_backup(actor: Actor = Depends(current_actor)):
     """Export an academic & attendance JSON data snapshot (excludes users/auth; use PostgreSQL backups for DR)."""
     require_roles(actor, "ADMIN")
+    require_permission(actor, "reports.export")
     tables: dict[str, list[dict]] = {}
     with transaction(write=False) as conn:
         for tbl in BACKUP_TABLES:
