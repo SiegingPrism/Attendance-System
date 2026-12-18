@@ -122,6 +122,7 @@ def _save_portrait(conn, actor: Actor, student_id: str, portrait: PortraitIn):
 @router.post("/students/{student_id}/portrait")
 def enroll_portrait(student_id: str, body: PortraitIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     with transaction() as conn:
         if not conn.execute("SELECT id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Student not found.")
@@ -149,6 +150,7 @@ class ImportIn(BaseModel):
 @router.post("/students/import")
 def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     added, updated = [], 0
     with transaction() as conn:
         for item in body.students:
@@ -179,24 +181,61 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
     return {"added": len(added), "updated": updated, "credentials": added}
 
 
+def _remove_institution_user_access(conn, user_id: str, institution_id: str) -> None:
+    """Remove a user's membership in one institution without deleting shared cross-institution accounts."""
+    conn.execute(
+        "DELETE FROM institution_memberships WHERE user_id = ? AND institution_id = ?",
+        (user_id, institution_id),
+    )
+    conn.execute(
+        "DELETE FROM auth_tokens WHERE user_id = ? AND active_institution_id = ?",
+        (user_id, institution_id),
+    )
+    remaining = row(
+        conn.execute(
+            "SELECT institution_id, role, custom_role_id FROM institution_memberships WHERE user_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+    )
+    if not remaining:
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    else:
+        conn.execute(
+            "UPDATE users SET institution_id = ?, role = ?, custom_role_id = ? WHERE id = ? AND institution_id = ?",
+            (remaining["institution_id"], remaining["role"], remaining.get("custom_role_id"), user_id, institution_id),
+        )
+
+
 @router.delete("/students/{student_id}")
 def remove_student(student_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     with transaction() as conn:
         stu = row(conn.execute("SELECT user_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
-        conn.execute("DELETE FROM users WHERE id = ?", (stu["user_id"],))  # cascades to student + records
+        conn.execute("DELETE FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id))
+        _remove_institution_user_access(conn, stu["user_id"], actor.institution_id)
     return {"ok": True}
 
 
 @router.post("/students/{student_id}/reset-password")
 def reset_student_password(student_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     with transaction() as conn:
         stu = row(conn.execute("SELECT user_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
+        mem_count = conn.execute(
+            "SELECT COUNT(DISTINCT institution_id) FROM institution_memberships WHERE user_id = ?",
+            (stu["user_id"],),
+        ).fetchone()[0]
+        if mem_count > 1:
+            raise HTTPException(
+                409,
+                "This account belongs to multiple institutions; institution admins cannot reset shared credentials.",
+            )
         pw = generate_temp_password()
         conn.execute("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?",
                      (hash_password(pw), stu["user_id"]))
@@ -211,6 +250,7 @@ class EnrollmentsIn(BaseModel):
 @router.put("/students/{student_id}/enrollments")
 def set_enrollments(student_id: str, body: EnrollmentsIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     with transaction() as conn:
         if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Student not found.")
@@ -246,6 +286,7 @@ class FacultyPatch(BaseModel):
 @router.post("/faculty")
 def add_faculty(body: FacultyIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "faculty.manage")
     with transaction() as conn:
         email = str(body.email).strip()
         if conn.execute("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone():
@@ -292,6 +333,7 @@ class BulkFacultyIn(BaseModel):
 @router.post("/faculty/bulk")
 def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "faculty.manage")
     added = skipped = 0
     credentials: list[dict] = []
     with transaction() as conn:
@@ -329,6 +371,7 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
 @router.patch("/faculty/{faculty_id}")
 def update_faculty(faculty_id: str, body: FacultyPatch, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "faculty.manage")
     changes = body.model_dump(exclude_none=True)
     with transaction() as conn:
         fac = row(conn.execute("SELECT * FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id)).fetchone())
@@ -351,12 +394,14 @@ def update_faculty(faculty_id: str, body: FacultyPatch, actor: Actor = Depends(c
 @router.delete("/faculty/{faculty_id}")
 def remove_faculty(faculty_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "faculty.manage")
     with transaction() as conn:
-        fac = row(conn.execute("SELECT user_id FROM faculty WHERE id = ?", (faculty_id,)).fetchone())
+        fac = row(conn.execute("SELECT user_id FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id)).fetchone())
         if not fac:
             raise HTTPException(404, "Faculty not found.")
-        conn.execute("UPDATE classes SET faculty_id = '' WHERE faculty_id = ?", (faculty_id,))
-        conn.execute("DELETE FROM users WHERE id = ?", (fac["user_id"],))
+        conn.execute("UPDATE classes SET faculty_id = '' WHERE faculty_id = ? AND institution_id = ?", (faculty_id, actor.institution_id))
+        conn.execute("DELETE FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id))
+        _remove_institution_user_access(conn, fac["user_id"], actor.institution_id)
     return {"ok": True}
 
 
@@ -403,6 +448,7 @@ class SyllabusImport(BaseModel):
 @router.post("/subjects/syllabus")
 def import_syllabi(body: SyllabusImport, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "classes.manage")
     updates = []
     seen = set()
     with transaction() as conn:
@@ -428,6 +474,7 @@ def import_syllabi(body: SyllabusImport, actor: Actor = Depends(current_actor)):
 @router.patch("/subjects/{subject_id}")
 def update_subject(subject_id: str, body: SubjectPatch, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "classes.manage")
     changes = body.model_dump(exclude_none=True)
     if "code" in changes:
         changes["code"] = changes["code"].strip().upper()
@@ -442,6 +489,7 @@ def update_subject(subject_id: str, body: SubjectPatch, actor: Actor = Depends(c
 @router.delete("/subjects/{subject_id}")
 def remove_subject(subject_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "classes.manage")
     with transaction() as conn:
         if conn.execute("SELECT 1 FROM classes WHERE subject_id = ? AND institution_id = ?", (subject_id, actor.institution_id)).fetchone():
             raise HTTPException(409, "Subject is still used by a class. Remove or reassign those classes first.")
@@ -496,6 +544,8 @@ def _faculty_for_new_class(actor: Actor, requested: str) -> str:
 @router.post("/classes")
 def add_class(body: ClassIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    if actor.is_admin:
+        require_permission(actor, "classes.manage")
     data = body.model_dump()
     data["faculty_id"] = _faculty_for_new_class(actor, body.faculty_id)
     with transaction() as conn:
@@ -523,6 +573,8 @@ def update_class(class_id: str, body: ClassPatch, actor: Actor = Depends(current
 @router.delete("/classes/{class_id}")
 def remove_class(class_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    if actor.is_admin:
+        require_permission(actor, "classes.manage")
     with transaction() as conn:
         require_class_access(conn, actor, class_id)
         conn.execute("DELETE FROM classes WHERE id = ?", (class_id,))
@@ -538,6 +590,8 @@ class BulkClassesIn(BaseModel):
 @router.post("/classes/bulk")
 def bulk_import_classes(body: BulkClassesIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    if actor.is_admin:
+        require_permission(actor, "classes.manage")
     faculty_id = _faculty_for_new_class(actor, body.faculty_id)
     with transaction() as conn:
         if body.replace_existing:
@@ -627,6 +681,7 @@ def _pair_conflicts(a: dict, b: dict) -> list[dict]:
 @router.get("/classes/conflicts")
 def list_timetable_conflicts(actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "classes.view")
     with transaction(write=False) as conn:
         all_classes = rows(conn.execute("SELECT * FROM classes WHERE institution_id = ?", (actor.institution_id,)).fetchall())
     conflicts: list[dict] = []
@@ -646,6 +701,7 @@ class ConflictCheckIn(BaseModel):
 @router.post("/classes/check-conflicts")
 def check_timetable_conflicts(body: ConflictCheckIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "classes.view")
     with transaction(write=False) as conn:
         existing = rows(conn.execute("SELECT * FROM classes WHERE institution_id = ?", (actor.institution_id,)).fetchall())
     if body.exclude_class_id:
@@ -703,6 +759,7 @@ class PromoteStudentsIn(BaseModel):
 @router.post("/students/promote")
 def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     promoted = 0
     enrolled = 0
     with transaction() as conn:
@@ -754,6 +811,7 @@ class StudentElectiveIn(BaseModel):
 @router.post("/students/{student_id}/transfer")
 def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     if body.from_class_id == body.to_class_id:
         raise HTTPException(400, "Source and destination classes must be different.")
     if body.end_date and body.end_date < body.effective_date:
@@ -804,6 +862,7 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
 @router.post("/students/{student_id}/elective")
 def enroll_student_elective(student_id: str, body: StudentElectiveIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "students.manage")
     if body.effective_from and body.effective_to and body.effective_to < body.effective_from:
         raise HTTPException(400, "Effective end date must be on or after the start date.")
     with transaction() as conn:
@@ -880,6 +939,7 @@ def list_terms(actor: Actor = Depends(current_actor)):
 @router.post("/terms")
 def create_term(body: TermCreateIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "terms.manage")
     if body.start_date > body.end_date:
         raise HTTPException(400, "Term end date must be on or after the start date.")
     ts = now_iso()
@@ -903,6 +963,7 @@ def create_term(body: TermCreateIn, actor: Actor = Depends(current_actor)):
 @router.put("/terms/{term_id}")
 def update_term(term_id: str, body: TermUpdateIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "terms.manage")
     if body.start_date > body.end_date:
         raise HTTPException(400, "Term end date must be on or after the start date.")
     with transaction() as conn:
@@ -919,6 +980,7 @@ def update_term(term_id: str, body: TermUpdateIn, actor: Actor = Depends(current
 @router.post("/terms/{term_id}/close")
 def close_term(term_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "terms.manage")
     ts = now_iso()
     with transaction() as conn:
         existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (term_id, actor.institution_id)).fetchone())
@@ -936,6 +998,7 @@ def close_term(term_id: str, actor: Actor = Depends(current_actor)):
 @router.post("/terms/{term_id}/activate")
 def activate_term(term_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "terms.manage")
     ts = now_iso()
     with transaction() as conn:
         existing = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (term_id, actor.institution_id)).fetchone())

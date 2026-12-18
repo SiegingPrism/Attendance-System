@@ -84,6 +84,17 @@ def test_custom_roles_granular_permissions(server):
         "/api/records",
         json={"session_id": "sess-1", "student_id": "stu-1", "status": "PRESENT"},
     ).status_code == 403
+    assert aud_client.delete("/api/students/stu-1").status_code == 403
+    assert aud_client.post("/api/students/stu-1/reset-password").status_code == 403
+    assert aud_client.post(
+        "/api/faculty",
+        json={"name": "Blocked Fac", "email": "blk@college.edu", "department_id": "dept-1"},
+    ).status_code == 403
+    assert aud_client.delete(f"/api/faculty/{fac_res.json()['faculty']['id']}").status_code == 403
+    assert aud_client.post(
+        "/api/terms",
+        json={"name": "Blocked Term", "start_date": "2026-01-01", "end_date": "2026-05-01"},
+    ).status_code == 403
 
 
 def test_multi_institution_invite_and_workspace_switch(server):
@@ -223,3 +234,29 @@ def test_professor_two_colleges_independent_employee_ids(server):
     assert p_client.post("/api/auth/accept-invite", json={"code": inv["code"]}).status_code == 200
     assert p_client.post("/api/auth/accept-invite", json={"code": inv["code"]}).status_code == 409
     assert p_client.post("/api/auth/accept-invite", json={"code": "INV-INVALID"}).status_code == 404
+
+    # Deleting the professor from College 1 preserves their global account and College 2 profile
+    assert a1.delete(f"/api/faculty/{f1_id}").status_code == 200
+    p_col2 = TestClient(app)
+    assert p_col2.post(
+        "/api/auth/login",
+        json={"identifier": "prof.dual@shared.edu", "password": "DualProfStrong!1", "role": "FACULTY", "institution_code": "DUAL2"},
+    ).status_code == 200
+    st2_after = p_col2.get("/api/state").json()
+    assert st2_after["institution"]["id"] == c2
+    assert st2_after["me"]["faculty_id"] == f2_id
+
+    # Shared student account: admin in College 1 cannot reset password while user belongs to College 2 too
+    stu1 = a1.post(
+        "/api/students",
+        json={"name": "Shared Stu", "roll_number": "55", "enrollment_number": "SH-55", "email": "stu.shared@dual.edu", "semester": 3, "division": "A"},
+    )
+    assert stu1.status_code == 200, stu1.text
+    stu1_id = stu1.json()["student"]["id"]
+    assert a2.post("/api/memberships", json={"email": "stu.shared@dual.edu", "role": "STUDENT"}).status_code == 200
+    assert a1.post(f"/api/students/{stu1_id}/reset-password").status_code == 409
+
+    # Removing College 2 student profile leaves only College 1, so College 1 admin can reset again
+    stu2_id = next(s["id"] for s in a2.get("/api/state").json()["students"] if s["email"] == "stu.shared@dual.edu")
+    assert a2.delete(f"/api/students/{stu2_id}").status_code == 200
+    assert a1.post(f"/api/students/{stu1_id}/reset-password").status_code == 200
