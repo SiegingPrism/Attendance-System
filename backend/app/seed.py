@@ -53,6 +53,33 @@ def _is_present(student: dict, session_num: int, total: int, aarav_present: int)
     return present, present and seed > 90
 
 
+def ensure_superadmin(
+    conn: sqlite3.Connection,
+    *,
+    email: str | None = None,
+    password: str | None = None,
+    must_change_password: bool | None = None,
+) -> bool:
+    """Provision the initial SUPER_ADMIN account if none exists. Returns True if created."""
+    if conn.execute("SELECT 1 FROM users WHERE role = 'SUPER_ADMIN' LIMIT 1").fetchone():
+        return False
+    target_email = (email or settings.superadmin_email).strip()
+    target_pw = password if password is not None else (
+        settings.superadmin_initial_password
+        if settings.production
+        else (settings.superadmin_initial_password or DEMO_SUPERADMIN_PASSWORD)
+    )
+    if not target_pw:
+        return False
+    force_change = (1 if settings.production else 0) if must_change_password is None else int(must_change_password)
+    conn.execute(
+        "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,?,?)",
+        ("usr-superadmin", "Platform Super Admin", target_email, "SUPER_ADMIN",
+         hash_password(target_pw), force_change, now_iso()),
+    )
+    return True
+
+
 def seed_database(conn: sqlite3.Connection) -> None:
     ensure_default_institution(conn)
     data = json.loads(SEED_FILE.read_text())
@@ -67,13 +94,7 @@ def seed_database(conn: sqlite3.Connection) -> None:
         ("usr-admin", "Dr. S. K. Kulkarni", "dean.academics@college.edu", "ADMIN",
          hash_password(DEMO_ADMIN_PASSWORD), created),
     )
-    sa_password = settings.superadmin_initial_password if settings.production else (settings.superadmin_initial_password or DEMO_SUPERADMIN_PASSWORD)
-    if sa_password:
-        conn.execute(
-            "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,?,?)",
-            ("usr-superadmin", "Platform Super Admin", settings.superadmin_email, "SUPER_ADMIN",
-             hash_password(sa_password), 1 if settings.production else 0, created),
-        )
+    ensure_superadmin(conn)
     for d in data["departments"]:
         conn.execute("INSERT INTO departments(id, name, code) VALUES (?,?,?)", (d["id"], d["name"], d["code"]))
     for s in data["subjects"]:

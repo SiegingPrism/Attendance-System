@@ -589,6 +589,106 @@ def ensure_default_institution(conn: Any) -> None:
     )
 
 
+def _table_sql(conn: sqlite3.Connection, table: str) -> str:
+    r = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+    return (r[0] or "") if r else ""
+
+
+def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
+    """Rebuild legacy SQLite tables that still carry pre-multi-institution constraints."""
+    users_sql = _table_sql(conn, "users")
+    faculty_sql = _table_sql(conn, "faculty")
+    students_sql = _table_sql(conn, "students")
+
+    rebuild_users = bool(users_sql) and ("SUPER_ADMIN" not in users_sql or "UNIQUE (institution_id, email)" not in users_sql)
+    rebuild_faculty = bool(faculty_sql) and ("UNIQUE (institution_id, employee_id)" not in faculty_sql)
+    rebuild_students = bool(students_sql) and ("UNIQUE (institution_id, enrollment_number)" not in students_sql)
+    if not (rebuild_users or rebuild_faculty or rebuild_students):
+        return
+
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        with conn:
+            if rebuild_users:
+                conn.execute("DROP TABLE IF EXISTS _new_users")
+                conn.execute("""
+                    CREATE TABLE _new_users (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        email TEXT NOT NULL COLLATE NOCASE,
+                        role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN','SUPER_ADMIN')),
+                        avatar TEXT,
+                        password_hash TEXT NOT NULL,
+                        must_change_password INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                        UNIQUE (institution_id, email)
+                    )
+                """)
+                conn.execute("""
+                    INSERT INTO _new_users (id, name, email, role, avatar, password_hash, must_change_password, created_at, institution_id)
+                    SELECT id, name, email, role, avatar, password_hash, must_change_password, created_at,
+                           COALESCE(institution_id, 'inst-default')
+                    FROM users
+                """)
+                conn.execute("DROP TABLE users")
+                conn.execute("ALTER TABLE _new_users RENAME TO users")
+
+            if rebuild_faculty:
+                conn.execute("DROP TABLE IF EXISTS _new_faculty")
+                conn.execute("""
+                    CREATE TABLE _new_faculty (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                        name TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        department_id TEXT,
+                        employee_id TEXT NOT NULL COLLATE NOCASE,
+                        designation TEXT NOT NULL DEFAULT 'Assistant Professor',
+                        avatar TEXT,
+                        institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                        UNIQUE (institution_id, employee_id)
+                    )
+                """)
+                conn.execute("""
+                    INSERT INTO _new_faculty (id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id)
+                    SELECT id, user_id, name, email, department_id, employee_id, designation, avatar,
+                           COALESCE(institution_id, 'inst-default')
+                    FROM faculty
+                """)
+                conn.execute("DROP TABLE faculty")
+                conn.execute("ALTER TABLE _new_faculty RENAME TO faculty")
+
+            if rebuild_students:
+                conn.execute("DROP TABLE IF EXISTS _new_students")
+                conn.execute("""
+                    CREATE TABLE _new_students (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                        name TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        roll_number TEXT NOT NULL,
+                        enrollment_number TEXT NOT NULL COLLATE NOCASE,
+                        department_id TEXT,
+                        semester INTEGER NOT NULL,
+                        division TEXT NOT NULL,
+                        avatar TEXT,
+                        institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                        UNIQUE (institution_id, enrollment_number)
+                    )
+                """)
+                conn.execute("""
+                    INSERT INTO _new_students (id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id)
+                    SELECT id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar,
+                           COALESCE(institution_id, 'inst-default')
+                    FROM students
+                """)
+                conn.execute("DROP TABLE students")
+                conn.execute("ALTER TABLE _new_students RENAME TO students")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_schema() -> None:
     if use_postgres():
         schema_path = PROJECT_DIR / "supabase" / "schema.sql"
@@ -609,6 +709,7 @@ def init_schema() -> None:
             for col, typ in cols.items():
                 if col not in have:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        _migrate_legacy_sqlite_tables(conn)
         for idx_sql in _INST_INDEXES:
             conn.execute(idx_sql)
         ensure_default_institution(conn)

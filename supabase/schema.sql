@@ -17,10 +17,16 @@ CREATE TABLE IF NOT EXISTS institutions (
     created_at TEXT NOT NULL
 );
 
+INSERT INTO institutions(
+    id, name, code, institution_type, status, plan, address, primary_color, timezone, min_attendance_threshold, created_at
+) VALUES (
+    'inst-default', 'AttendPulse Demo Institute', 'DEMO', 'COLLEGE', 'ACTIVE', 'PROFESSIONAL', '', '#2563eb', 'UTC', 0.75, NOW()::text
+) ON CONFLICT (id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    email CITEXT NOT NULL UNIQUE,
+    email CITEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN', 'SUPER_ADMIN')),
     avatar TEXT,
     password_hash TEXT NOT NULL,
@@ -324,6 +330,8 @@ CREATE TABLE IF NOT EXISTS enrollment_periods (
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('STUDENT', 'FACULTY', 'ADMIN', 'SUPER_ADMIN'));
 ALTER TABLE departments ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
 ALTER TABLE subjects ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
 ALTER TABLE faculty ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';

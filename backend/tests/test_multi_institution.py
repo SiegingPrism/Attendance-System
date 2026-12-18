@@ -291,3 +291,98 @@ def test_three_institutions_e2e_hardening(server):
     assert admin_c.get("/api/state").status_code == 401
     assert sc_student.get("/api/state").status_code == 401
     assert TestClient(app).get("/api/parent/summary", params={"token": p_c["token"]}).status_code == 403
+
+
+def test_legacy_sqlite_migration_and_production_bootstrap(tmp_path):
+    import sqlite3
+    from app.bootstrap import bootstrap_superadmin
+    from app.config import settings
+    from app.db import init_schema
+
+    legacy_db = tmp_path / "legacy.db"
+    raw = sqlite3.connect(legacy_db)
+    raw.executescript("""
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN')),
+            avatar TEXT,
+            password_hash TEXT NOT NULL,
+            must_change_password INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE faculty (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            department_id TEXT,
+            employee_id TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            designation TEXT NOT NULL DEFAULT 'Assistant Professor',
+            avatar TEXT
+        );
+        CREATE TABLE students (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            roll_number TEXT NOT NULL,
+            enrollment_number TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            department_id TEXT,
+            semester INTEGER NOT NULL,
+            division TEXT NOT NULL,
+            avatar TEXT
+        );
+        INSERT INTO users VALUES ('u1', 'Legacy Admin', 'shared@school.edu', 'ADMIN', NULL, 'h1', 0, '2026-01-01');
+        INSERT INTO users VALUES ('u2', 'Legacy Faculty', 'fac@school.edu', 'FACULTY', NULL, 'h2', 0, '2026-01-01');
+        INSERT INTO faculty VALUES ('f1', 'u2', 'Legacy Faculty', 'fac@school.edu', 'd1', 'EMP-01', 'Prof', NULL);
+        INSERT INTO users VALUES ('u3', 'Legacy Student', 'stu@school.edu', 'STUDENT', NULL, 'h3', 0, '2026-01-01');
+        INSERT INTO students VALUES ('s1', 'u3', 'Legacy Student', 'stu@school.edu', '01', 'ENR-01', 'd1', 3, 'A', NULL);
+    """)
+    raw.commit()
+    raw.close()
+
+    orig_db_path = settings.db_path
+    try:
+        settings.db_path = str(legacy_db)
+        init_schema()
+
+        with connect() as conn:
+            # Legacy rows preserved under inst-default
+            assert conn.execute("SELECT institution_id FROM users WHERE id = 'u1'").fetchone()[0] == "inst-default"
+            assert conn.execute("SELECT institution_id FROM faculty WHERE id = 'f1'").fetchone()[0] == "inst-default"
+            assert conn.execute("SELECT institution_id FROM students WHERE id = 's1'").fetchone()[0] == "inst-default"
+
+            # Institution-scoped uniqueness allows identical email, employee_id, enrollment_number in inst-2
+            conn.execute(
+                "INSERT INTO users(id, name, email, role, password_hash, created_at, institution_id) VALUES (?,?,?,?,?,?,?)",
+                ("u1b", "Admin 2", "shared@school.edu", "ADMIN", "h1b", "2026-01-01", "inst-2"),
+            )
+            conn.execute(
+                "INSERT INTO users(id, name, email, role, password_hash, created_at, institution_id) VALUES (?,?,?,?,?,?,?)",
+                ("u2b", "Faculty 2", "fac@school.edu", "FACULTY", "h2b", "2026-01-01", "inst-2"),
+            )
+            conn.execute(
+                "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, institution_id) VALUES (?,?,?,?,?,?,?)",
+                ("f1b", "u2b", "Faculty 2", "fac@school.edu", "d2", "EMP-01", "inst-2"),
+            )
+            conn.execute(
+                "INSERT INTO users(id, name, email, role, password_hash, created_at, institution_id) VALUES (?,?,?,?,?,?,?)",
+                ("u3b", "Student 2", "stu@school.edu", "STUDENT", "h3b", "2026-01-01", "inst-2"),
+            )
+            conn.execute(
+                "INSERT INTO students(id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, institution_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("s1b", "u3b", "Student 2", "stu@school.edu", "01", "ENR-01", "d2", 3, "A", "inst-2"),
+            )
+
+        # Production Super Admin bootstrap works without seeding demo data
+        created = bootstrap_superadmin(email="ops@attendpulse.io", password="VeryStrongBootstrapPassword123")
+        assert created is True
+        assert bootstrap_superadmin(email="ops@attendpulse.io", password="VeryStrongBootstrapPassword123") is False
+        with connect() as conn:
+            sa_row = conn.execute("SELECT email, role, must_change_password FROM users WHERE role = 'SUPER_ADMIN'").fetchone()
+            assert sa_row["email"] == "ops@attendpulse.io"
+            assert sa_row["must_change_password"] == 1
+    finally:
+        settings.db_path = orig_db_path
