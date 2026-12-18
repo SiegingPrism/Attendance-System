@@ -24,6 +24,7 @@ class Actor:
     active_institution_id: str | None = None
     active_role: str | None = None
     custom_role: dict[str, Any] | None = None
+    department_id: str | None = None
     permissions: set[str] = field(default_factory=set)
     memberships: list[dict[str, Any]] = field(default_factory=list)
 
@@ -56,12 +57,13 @@ def _raw_token(request: Request) -> str | None:
 
 def load_actor(conn: sqlite3.Connection, user_id: str, active_institution_id: str | None = None) -> Actor | None:
     user = row(conn.execute(
-        "SELECT id, name, email, role, avatar, created_at, must_change_password, institution_id, custom_role_id FROM users WHERE id = ?",
+        "SELECT id, name, email, role, avatar, created_at, must_change_password, institution_id, custom_role_id, totp_enabled FROM users WHERE id = ?",
         (user_id,),
     ).fetchone())
     if not user:
         return None
     user["must_change_password"] = bool(user["must_change_password"])
+    user["totp_enabled"] = bool(user.get("totp_enabled"))
 
     memberships = rows(conn.execute(
         """SELECT m.id, m.institution_id, m.role, m.custom_role_id, m.department_id, m.is_default, m.status,
@@ -80,6 +82,7 @@ def load_actor(conn: sqlite3.Connection, user_id: str, active_institution_id: st
     active_mem = next((m for m in memberships if m["institution_id"] == inst_id), None)
     effective_role = (active_mem["role"] if active_mem else user["role"])
     custom_role_id = (active_mem["custom_role_id"] if active_mem else user.get("custom_role_id"))
+    department_id = (active_mem.get("department_id") if active_mem else None)
 
     custom_role = None
     custom_perms: list[str] | None = None
@@ -105,6 +108,7 @@ def load_actor(conn: sqlite3.Connection, user_id: str, active_institution_id: st
         active_institution_id=inst_id,
         active_role=effective_role,
         custom_role=custom_role,
+        department_id=department_id,
         permissions=perms,
         memberships=memberships,
     )
@@ -182,6 +186,10 @@ def require_class_access(
     if not cls or (not actor.is_super_admin and cls.get("institution_id", DEFAULT_INSTITUTION_ID) != actor.institution_id):
         raise HTTPException(404, "Class not found.")
     if actor.is_admin:
+        if actor.department_id:
+            sub = conn.execute("SELECT department_id FROM subjects WHERE id = ?", (cls["subject_id"],)).fetchone()
+            if not sub or sub[0] != actor.department_id:
+                raise HTTPException(403, "You can only manage classes in your assigned department.")
         return cls
     if actor.role == "FACULTY" and actor.faculty:
         if cls["faculty_id"] == actor.faculty["id"]:
@@ -203,6 +211,8 @@ def require_student_access(conn: sqlite3.Connection, actor: Actor, student_id: s
     if not stu or (not actor.is_super_admin and stu.get("institution_id", DEFAULT_INSTITUTION_ID) != actor.institution_id):
         raise HTTPException(404, "Student not found.")
     if actor.is_admin:
+        if actor.department_id and stu.get("department_id") != actor.department_id:
+            raise HTTPException(403, "You can only access students in your assigned department.")
         return stu
     if actor.role == "STUDENT" and actor.student and actor.student["id"] == student_id:
         return stu

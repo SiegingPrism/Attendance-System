@@ -501,6 +501,29 @@ def parent_summary(token: str):
     }
 
 
+class MultiParentTokensIn(BaseModel):
+    tokens: list[str] = Field(min_length=1, max_length=10)
+
+
+@router.post("/parent/multi-summary")
+def parent_multi_summary(body: MultiParentTokensIn):
+    """Return attendance summaries for multiple linked children across institutions."""
+    children: list[dict] = []
+    errors: list[dict] = []
+    seen: set[str] = set()
+    for raw_token in body.tokens:
+        tok = (raw_token or "").strip()
+        if not tok or tok in seen:
+            continue
+        seen.add(tok)
+        try:
+            summary = parent_summary(tok)
+            children.append({"token": tok, **summary})
+        except HTTPException as exc:
+            errors.append({"token": tok, "status": exc.status_code, "detail": exc.detail})
+    return {"children": children, "errors": errors}
+
+
 _WEEKDAY_TOKENS = (
     ("mon", "monday"),
     ("tue", "tuesday"),

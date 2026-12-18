@@ -22,6 +22,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   const [institutionCode, setInstitutionCode] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [showTotpField, setShowTotpField] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -43,10 +45,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
     setErrorMsg('');
     setIsLoading(true);
     try {
-      const signedInRole = await login(id.trim(), pw, role, institutionCode.trim() || undefined);
+      const signedInRole = await login(
+        id.trim(),
+        pw,
+        role,
+        institutionCode.trim() || undefined,
+        totpCode.trim() || undefined,
+      );
       onNavigate(signedInRole);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed.');
+      const msg = err instanceof Error ? err.message : 'Sign-in failed.';
+      if (msg.toLowerCase().includes('two-factor')) {
+        setShowTotpField(true);
+      }
+      setErrorMsg(msg);
     } finally {
       setIsLoading(false);
     }
@@ -386,6 +398,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
               />
             </div>
           </div>
+
+          {showTotpField && (
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="totp-code" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '0.4rem' }}>
+                2FA Verification Code
+              </label>
+              <input
+                type="text"
+                id="totp-code"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="6-digit authenticator code"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                style={{
+                  width: '100%', padding: '0.625rem 0.875rem', background: 'rgba(15, 23, 42, 0.7)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)', borderRadius: '8px', color: '#ffffff',
+                  fontSize: '0.875rem', outline: 'none', boxSizing: 'border-box',
+                }}
+              />
+            </div>
+          )}
 
           {/* Password Input */}
           <div style={{ marginBottom: '1.5rem' }}>

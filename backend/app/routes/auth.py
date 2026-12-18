@@ -13,6 +13,7 @@ from ..security import (
     clear_login_failures, hash_password, hash_token, login_locked, new_session_token,
     record_login_failure, verify_password,
 )
+from ..totp import generate_totp_secret, provisioning_uri, verify_totp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -25,6 +26,7 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
     role: str | None = None  # optional: reject a login made from the wrong portal tab
     institution_code: str | None = Field(default=None, max_length=40)
+    totp_code: str | None = Field(default=None, max_length=12)
 
 
 class ChangePasswordIn(BaseModel):
@@ -77,10 +79,16 @@ def login(body: LoginIn, request: Request, response: Response):
                 raise HTTPException(401, "Invalid institution code or credentials.")
             inst_id = inst_row["id"]
         user_id = _resolve_user_id(conn, body.identifier, inst_id)
-        stored = conn.execute("SELECT password_hash, role FROM users WHERE id = ?", (user_id,)).fetchone() if user_id else None
+        stored = conn.execute("SELECT password_hash, role, totp_secret, totp_enabled FROM users WHERE id = ?", (user_id,)).fetchone() if user_id else None
         if (settings.production and body.password in DEMO_PASSWORDS) or not stored or not verify_password(body.password, stored["password_hash"]):
             record_login_failure(key)
             raise HTTPException(401, "Incorrect ID or password.")
+        if stored["totp_enabled"] and stored["totp_secret"]:
+            if not body.totp_code:
+                raise HTTPException(401, "Two-factor authentication code required.")
+            if not verify_totp(stored["totp_secret"], body.totp_code):
+                record_login_failure(key)
+                raise HTTPException(401, "Invalid two-factor authentication code.")
         if body.role and body.role != stored["role"] and not (body.role == "ADMIN" and stored["role"] == "SUPER_ADMIN"):
             role_name = stored["role"].title()
             raise HTTPException(403, f"This is a {role_name} account. Use the {role_name} tab to sign in.")
@@ -247,6 +255,73 @@ def accept_invite(body: AcceptInviteIn, actor: Actor = Depends(current_actor)):
         "joined_institution_name": inv["institution_name"],
         "memberships": updated.memberships,
     }
+
+
+@router.post("/default-institution")
+def set_default_institution(body: SwitchInstitutionIn, actor: Actor = Depends(current_actor)):
+    with transaction() as conn:
+        mem = row(
+            conn.execute(
+                """SELECT m.id, m.role, m.custom_role_id, i.status AS institution_status
+                   FROM institution_memberships m
+                   JOIN institutions i ON i.id = m.institution_id
+                   WHERE m.user_id = ? AND m.institution_id = ? AND m.status = 'ACTIVE'""",
+                (actor.user["id"], body.institution_id),
+            ).fetchone()
+        )
+        if not mem:
+            raise HTTPException(403, "You do not have an active membership in that institution.")
+        if mem.get("institution_status") == "SUSPENDED" and not actor.is_super_admin:
+            raise HTTPException(403, "This institution is currently suspended.")
+        conn.execute("UPDATE institution_memberships SET is_default = 0 WHERE user_id = ?", (actor.user["id"],))
+        conn.execute("UPDATE institution_memberships SET is_default = 1 WHERE id = ?", (mem["id"],))
+        conn.execute(
+            "UPDATE users SET institution_id = ?, role = ?, custom_role_id = ? WHERE id = ?",
+            (body.institution_id, mem["role"], mem.get("custom_role_id"), actor.user["id"]),
+        )
+        updated = load_actor(conn, actor.user["id"], actor.institution_id)
+    return {"ok": True, "default_institution_id": body.institution_id, "memberships": updated.memberships}
+
+
+class TotpVerifyIn(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+class TotpDisableIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    code: str | None = Field(default=None, max_length=12)
+
+
+@router.post("/2fa/setup")
+def setup_2fa(actor: Actor = Depends(current_actor)):
+    secret = generate_totp_secret()
+    with transaction() as conn:
+        conn.execute("UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?", (secret, actor.user["id"]))
+    return {"secret": secret, "otpauth_uri": provisioning_uri(secret, actor.user["email"])}
+
+
+@router.post("/2fa/verify")
+def verify_2fa_setup(body: TotpVerifyIn, actor: Actor = Depends(current_actor)):
+    with transaction() as conn:
+        stored = conn.execute("SELECT totp_secret FROM users WHERE id = ?", (actor.user["id"],)).fetchone()
+        if not stored or not stored["totp_secret"]:
+            raise HTTPException(400, "Start 2FA setup first.")
+        if not verify_totp(stored["totp_secret"], body.code):
+            raise HTTPException(400, "Invalid 6-digit verification code.")
+        conn.execute("UPDATE users SET totp_enabled = 1 WHERE id = ?", (actor.user["id"],))
+    return {"ok": True, "totp_enabled": True}
+
+
+@router.post("/2fa/disable")
+def disable_2fa(body: TotpDisableIn, actor: Actor = Depends(current_actor)):
+    with transaction() as conn:
+        stored = conn.execute("SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?", (actor.user["id"],)).fetchone()
+        if not stored or not verify_password(body.password, stored["password_hash"]):
+            raise HTTPException(400, "Current password is incorrect.")
+        if stored["totp_enabled"] and stored["totp_secret"] and not verify_totp(stored["totp_secret"], body.code or ""):
+            raise HTTPException(400, "Valid 2FA code required to disable two-factor authentication.")
+        conn.execute("UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?", (actor.user["id"],))
+    return {"ok": True, "totp_enabled": False}
 
 
 @router.post("/change-password")

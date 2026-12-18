@@ -371,6 +371,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_departments_inst_code ON departments(instit
 CREATE UNIQUE INDEX IF NOT EXISTS uq_subjects_inst_code ON subjects(institution_id, LOWER(code));
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_role_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE auth_tokens ADD COLUMN IF NOT EXISTS active_institution_id TEXT;
 
 CREATE TABLE IF NOT EXISTS custom_roles (

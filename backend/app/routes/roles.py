@@ -82,12 +82,27 @@ def list_roles(actor: Actor = Depends(current_actor)):
                 (actor.institution_id,),
             ).fetchall()
         )
+        audit_logs = rows(
+            conn.execute(
+                """SELECT id, actor_name, actor_role, action, reason, created_at
+                   FROM audit_logs
+                   WHERE institution_id = ?
+                     AND action IN (
+                         'CUSTOM_ROLE_CREATED', 'CUSTOM_ROLE_UPDATED', 'CUSTOM_ROLE_DELETED',
+                         'ROLE_ASSIGNED', 'MEMBERSHIP_ADDED', 'MEMBERSHIP_STATUS_CHANGED',
+                         'INVITE_CREATED', 'INVITE_REVOKED'
+                     )
+                   ORDER BY created_at DESC LIMIT 50""",
+                (actor.institution_id,),
+            ).fetchall()
+        )
     return {
         "roles": roles_list,
         "catalog": PERMISSION_CATALOG,
         "presets": ROLE_PRESETS,
         "members": members,
         "invites": invites,
+        "audit_logs": audit_logs,
     }
 
 
@@ -283,15 +298,45 @@ def create_invite(body: CreateInviteIn, actor: Actor = Depends(current_actor)):
     return created
 
 
+class MembershipStatusIn(BaseModel):
+    status: Literal["ACTIVE", "SUSPENDED"]
+
+
+@router.patch("/memberships/{membership_id}")
+def update_membership_status(membership_id: str, body: MembershipStatusIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "roles.manage")
+    with transaction() as conn:
+        mem = row(
+            conn.execute(
+                "SELECT * FROM institution_memberships WHERE id = ? AND institution_id = ?",
+                (membership_id, actor.institution_id),
+            ).fetchone()
+        )
+        if not mem:
+            raise HTTPException(404, "Membership not found.")
+        if mem["user_id"] == actor.user["id"] and body.status == "SUSPENDED":
+            raise HTTPException(400, "You cannot suspend your own membership.")
+        conn.execute("UPDATE institution_memberships SET status = ? WHERE id = ?", (body.status, membership_id))
+        if body.status == "SUSPENDED":
+            conn.execute(
+                "DELETE FROM auth_tokens WHERE user_id = ? AND active_institution_id = ?",
+                (mem["user_id"], actor.institution_id),
+            )
+        log_audit(conn, actor, "MEMBERSHIP_STATUS_CHANGED", reason=f"user={mem['user_id']} -> {body.status}", institution_id=actor.institution_id)
+    return {"ok": True, "status": body.status}
+
+
 @router.delete("/invites/{invite_id}")
 def revoke_invite(invite_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "roles.manage")
     with transaction() as conn:
-        res = conn.execute(
-            "DELETE FROM institution_invites WHERE id = ? AND institution_id = ?",
-            (invite_id, actor.institution_id),
+        existing = row(
+            conn.execute("SELECT code FROM institution_invites WHERE id = ? AND institution_id = ?", (invite_id, actor.institution_id)).fetchone()
         )
-        if res.rowcount == 0:
+        if not existing:
             raise HTTPException(404, "Invitation not found.")
+        conn.execute("DELETE FROM institution_invites WHERE id = ?", (invite_id,))
+        log_audit(conn, actor, "INVITE_REVOKED", reason=existing["code"], institution_id=actor.institution_id)
     return {"ok": True}

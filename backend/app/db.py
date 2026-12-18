@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL,
     institution_id TEXT NOT NULL DEFAULT 'inst-default',
     custom_role_id TEXT,
+    totp_secret TEXT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
     UNIQUE (institution_id, email)
 );
 
@@ -574,7 +576,7 @@ def transaction(write: bool = True) -> Iterator[Any]:
 # Columns added after the first release; created on older databases at startup.
 _INST_COL = {"institution_id": "TEXT NOT NULL DEFAULT 'inst-default'"}
 _ADDED_COLUMNS = {
-    "users": {**_INST_COL, "custom_role_id": "TEXT"},
+    "users": {**_INST_COL, "custom_role_id": "TEXT", "totp_secret": "TEXT", "totp_enabled": "INTEGER NOT NULL DEFAULT 0"},
     "auth_tokens": {"active_institution_id": "TEXT"},
     "departments": {**_INST_COL},
     "subjects": {"syllabus": "TEXT", **_INST_COL},
@@ -666,15 +668,19 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
                         created_at TEXT NOT NULL,
                         institution_id TEXT NOT NULL DEFAULT 'inst-default',
                         custom_role_id TEXT,
+                        totp_secret TEXT,
+                        totp_enabled INTEGER NOT NULL DEFAULT 0,
                         UNIQUE (institution_id, email)
                     )
                 """)
                 user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
                 custom_role_expr = "custom_role_id" if "custom_role_id" in user_cols else "NULL"
+                totp_secret_expr = "totp_secret" if "totp_secret" in user_cols else "NULL"
+                totp_enabled_expr = "COALESCE(totp_enabled, 0)" if "totp_enabled" in user_cols else "0"
                 conn.execute(f"""
-                    INSERT INTO _new_users (id, name, email, role, avatar, password_hash, must_change_password, created_at, institution_id, custom_role_id)
+                    INSERT INTO _new_users (id, name, email, role, avatar, password_hash, must_change_password, created_at, institution_id, custom_role_id, totp_secret, totp_enabled)
                     SELECT id, name, email, role, avatar, password_hash, must_change_password, created_at,
-                           COALESCE(institution_id, 'inst-default'), {custom_role_expr}
+                           COALESCE(institution_id, 'inst-default'), {custom_role_expr}, {totp_secret_expr}, {totp_enabled_expr}
                     FROM users
                 """)
                 conn.execute("DROP TABLE users")

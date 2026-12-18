@@ -22,6 +22,8 @@ interface MemberRow {
   role: string;
   custom_role_id?: string | null;
   custom_role_name?: string | null;
+  department_id?: string | null;
+  status: 'ACTIVE' | 'SUSPENDED';
   name: string;
   email: string;
 }
@@ -36,12 +38,22 @@ interface InviteRow {
   uses_count: number;
 }
 
+interface RoleAuditRow {
+  id: string;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  reason?: string | null;
+  created_at: string;
+}
+
 interface RolesPayload {
   roles: CustomRole[];
   catalog: PermissionItem[];
   presets: RolePreset[];
   members: MemberRow[];
   invites: InviteRow[];
+  audit_logs?: RoleAuditRow[];
 }
 
 export const RolesPermissionsTab: React.FC = () => {
@@ -187,6 +199,19 @@ export const RolesPermissionsTab: React.FC = () => {
     }
   };
 
+  const handleToggleMemberStatus = async (membershipId: string, nextStatus: 'ACTIVE' | 'SUSPENDED') => {
+    setBusy(true);
+    setError('');
+    try {
+      await api('PATCH', `/api/memberships/${membershipId}`, { status: nextStatus });
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       {error && (
@@ -281,12 +306,17 @@ export const RolesPermissionsTab: React.FC = () => {
                 <th style={{ padding: '0.5rem' }}>Email</th>
                 <th style={{ padding: '0.5rem' }}>Base Role</th>
                 <th style={{ padding: '0.5rem' }}>Custom Role</th>
+                <th style={{ padding: '0.5rem' }}>Status</th>
+                <th style={{ padding: '0.5rem', textAlign: 'right' }}>Access</th>
               </tr>
             </thead>
             <tbody>
               {(data?.members ?? []).slice(0, 30).map((m) => (
                 <tr key={m.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '0.5rem', fontWeight: 600 }}>{m.name}</td>
+                  <td style={{ padding: '0.5rem', fontWeight: 600 }}>
+                    {m.name}
+                    {m.department_id && <span style={{ marginLeft: 6, fontSize: '0.7rem', color: 'var(--text-muted)' }}>({m.department_id})</span>}
+                  </td>
                   <td style={{ padding: '0.5rem' }}>{m.email}</td>
                   <td style={{ padding: '0.5rem' }}>{m.role}</td>
                   <td style={{ padding: '0.5rem' }}>
@@ -302,6 +332,26 @@ export const RolesPermissionsTab: React.FC = () => {
                         <option key={r.id} value={r.id}>{r.name}</option>
                       ))}
                     </select>
+                  </td>
+                  <td style={{ padding: '0.5rem' }}>
+                    <span style={{
+                      padding: '0.15rem 0.45rem', borderRadius: 999, fontSize: '0.7rem', fontWeight: 600,
+                      background: m.status === 'ACTIVE' ? '#dcfce7' : '#fee2e2',
+                      color: m.status === 'ACTIVE' ? '#166534' : '#991b1b',
+                    }}>
+                      {m.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: '0.5rem', textAlign: 'right' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', color: m.status === 'ACTIVE' ? '#b91c1c' : '#166534' }}
+                      disabled={busy}
+                      onClick={() => void handleToggleMemberStatus(m.id, m.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE')}
+                    >
+                      {m.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -345,6 +395,33 @@ export const RolesPermissionsTab: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* Role & Membership Audit History */}
+      {(data?.audit_logs ?? []).length > 0 && (
+        <div className="card" style={{ padding: '1.25rem', overflowX: 'auto' }}>
+          <h3 style={{ margin: '0 0 0.75rem', fontSize: '1rem', fontWeight: 700 }}>Role &amp; Access Audit History</h3>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+            <thead>
+              <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '0.45rem' }}>Time</th>
+                <th style={{ padding: '0.45rem' }}>Actor</th>
+                <th style={{ padding: '0.45rem' }}>Event</th>
+                <th style={{ padding: '0.45rem' }}>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data?.audit_logs ?? []).slice(0, 20).map((log) => (
+                <tr key={log.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '0.45rem', whiteSpace: 'nowrap' }}>{new Date(log.created_at).toLocaleString()}</td>
+                  <td style={{ padding: '0.45rem' }}>{log.actor_name}</td>
+                  <td style={{ padding: '0.45rem', fontWeight: 600 }}>{log.action}</td>
+                  <td style={{ padding: '0.45rem', color: 'var(--text-secondary)' }}>{log.reason ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

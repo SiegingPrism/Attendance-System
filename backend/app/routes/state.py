@@ -89,6 +89,21 @@ def get_state(actor: Actor = Depends(current_actor)):
             "lecture_overrides": (lambda c: all_rows(c, "SELECT * FROM lecture_overrides WHERE institution_id = ? ORDER BY original_date DESC, created_at DESC", (inst,))) if can_cls else (lambda c: []),
         })
         res = _run_queries(tasks)
+        if actor.is_admin and actor.department_id:
+            dept = actor.department_id
+            res["departments"] = [d for d in res["departments"] if d["id"] == dept]
+            res["subjects"] = [s for s in res["subjects"] if s.get("department_id") == dept]
+            dept_sub_ids = {s["id"] for s in res["subjects"]}
+            res["faculty"] = [f for f in res["faculty"] if f.get("department_id") == dept]
+            res["classes"] = [c for c in res["classes"] if c["subject_id"] in dept_sub_ids]
+            dept_cls_ids = {c["id"] for c in res["classes"]}
+            res["students_raw"] = [s for s in res["students_raw"] if s.get("department_id") == dept]
+            dept_stu_ids = {s["id"] for s in res["students_raw"]}
+            res["enrollments"] = [e for e in res["enrollments"] if e["student_id"] in dept_stu_ids or e["class_id"] in dept_cls_ids]
+            res["sessions"] = [s for s in res["sessions"] if s["class_id"] in dept_cls_ids]
+            res["records"] = [r for r in res["records"] if r["class_id"] in dept_cls_ids or r["student_id"] in dept_stu_ids]
+            res["correction_requests"] = [cr for cr in res["correction_requests"] if cr["class_id"] in dept_cls_ids]
+            res["leave_applications"] = [la for la in res["leave_applications"] if la["student_id"] in dept_stu_ids]
         students = [student_out(s, res["faces"].get(s["id"]), include_face_detail=True) for s in res["students_raw"]]
     elif actor.role == "FACULTY":
         fid = actor.faculty["id"]
@@ -178,6 +193,7 @@ def get_state(actor: Actor = Depends(current_actor)):
             "faculty_id": actor.faculty["id"] if actor.faculty else None,
             "institution": actor.institution,
             "custom_role": actor.custom_role,
+            "department_id": actor.department_id,
             "permissions": sorted(actor.permissions),
             "memberships": actor.memberships,
         },

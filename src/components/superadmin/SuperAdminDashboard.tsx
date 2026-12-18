@@ -60,6 +60,10 @@ export const SuperAdminDashboard: React.FC = () => {
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
 
+  const [totpSecret, setTotpSecret] = useState('');
+  const [totpVerifyCode, setTotpVerifyCode] = useState('');
+  const [totpMsg, setTotpMsg] = useState('');
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -194,6 +198,69 @@ export const SuperAdminDashboard: React.FC = () => {
           {error}
         </div>
       )}
+
+      <div className="card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>Two-Factor Authentication (TOTP)</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            Protect your Super Admin account with an authenticator app.
+          </div>
+          {totpSecret && (
+            <div style={{ marginTop: '0.4rem', fontSize: '0.8rem' }}>
+              Secret key: <code>{totpSecret}</code>
+            </div>
+          )}
+          {totpMsg && <div style={{ marginTop: '0.35rem', fontSize: '0.8rem', color: '#166534' }}>{totpMsg}</div>}
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          {!totpSecret ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={async () => {
+                setError('');
+                setTotpMsg('');
+                try {
+                  const res = await api<{ secret: string }>('POST', '/api/auth/2fa/setup');
+                  setTotpSecret(res.secret);
+                } catch (err) {
+                  setError(errorMessage(err));
+                }
+              }}
+            >
+              Setup 2FA
+            </button>
+          ) : (
+            <>
+              <input
+                className="input"
+                style={{ width: 130, padding: '0.35rem 0.5rem', fontSize: '0.8rem' }}
+                placeholder="6-digit code"
+                maxLength={6}
+                value={totpVerifyCode}
+                onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={async () => {
+                  setError('');
+                  try {
+                    await api('POST', '/api/auth/2fa/verify', { code: totpVerifyCode });
+                    setTotpSecret('');
+                    setTotpVerifyCode('');
+                    setTotpMsg('Two-factor authentication is now enabled.');
+                  } catch (err) {
+                    setError(errorMessage(err));
+                  }
+                }}
+              >
+                Verify &amp; Enable
+              </button>
+            </>
+          )}
+        </div>
+      </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
         {[

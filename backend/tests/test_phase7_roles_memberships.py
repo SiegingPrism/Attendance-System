@@ -348,3 +348,93 @@ def test_phase7_3_shared_identity_suspended_reassignment_and_reset_demo(server):
         ).fetchone()
         assert mem2["status"] == "SUSPENDED"
         assert mem2["is_default"] == 0
+
+
+def test_phase7_3_hod_2fa_multichild_and_audit(server):
+    from app.totp import totp_code
+
+    sa = TestClient(app)
+    assert sa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    # 1. Super Admin 2FA setup, enforcement on login, and disable
+    setup = sa.post("/api/auth/2fa/setup")
+    assert setup.status_code == 200, setup.text
+    secret = setup.json()["secret"]
+    assert sa.post("/api/auth/2fa/verify", json={"code": "000000"}).status_code == 400
+    assert sa.post("/api/auth/2fa/verify", json={"code": totp_code(secret)}).status_code == 200
+
+    sa_no_2fa = TestClient(app)
+    r_missing = sa_no_2fa.post("/api/auth/login", json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"})
+    assert r_missing.status_code == 401
+    assert "Two-factor" in r_missing.json()["detail"]
+
+    r_ok = sa_no_2fa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN", "totp_code": totp_code(secret)},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert sa_no_2fa.post("/api/auth/2fa/disable", json={"password": "superadmin2026", "code": totp_code(secret)}).status_code == 200
+
+    # 2. Department-scoped HOD access
+    default_admin = login(server, "dean.academics@college.edu", "admin2026", "ADMIN")
+    hod_role = default_admin.post(
+        "/api/roles",
+        json={
+            "name": "CS HOD",
+            "base_role": "ADMIN",
+            "permissions": ["students.view", "students.manage", "faculty.view", "classes.view", "reports.view", "audit.view"],
+        },
+    ).json()
+    other_stu = default_admin.post(
+        "/api/students",
+        json={"name": "Other Dept Student", "roll_number": "91", "enrollment_number": "EN-OTH-91", "department_id": "dept-me", "semester": 3, "division": "A"},
+    )
+    assert other_stu.status_code == 200, other_stu.text
+    other_stu_id = other_stu.json()["student"]["id"]
+
+    hod_fac = default_admin.post(
+        "/api/faculty",
+        json={"name": "HOD CE", "email": "hod.ce@college.edu", "employee_id": "EMP-HOD-1", "department_id": "dept-ce"},
+    ).json()
+    assert default_admin.post(
+        "/api/roles/assign",
+        json={"user_id": hod_fac["faculty"]["user_id"], "custom_role_id": hod_role["id"], "department_id": "dept-ce"},
+    ).status_code == 200
+
+    hod = TestClient(app)
+    assert hod.post("/api/auth/login", json={"identifier": "hod.ce@college.edu", "password": hod_fac["temp_password"], "role": "ADMIN"}).status_code == 200
+    assert hod.post("/api/auth/change-password", json={"current_password": hod_fac["temp_password"], "new_password": "HodStrongPassword!1"}).status_code == 200
+    hod_state = hod.get("/api/state").json()
+    assert hod_state["me"]["department_id"] == "dept-ce"
+    assert all(s["department_id"] == "dept-ce" for s in hod_state["students"])
+    assert all(s["id"] != other_stu_id for s in hod_state["students"])
+
+    # 3. Membership suspension & role audit history
+    roles_overview = default_admin.get("/api/roles").json()
+    hod_mem = next(m for m in roles_overview["members"] if m["user_id"] == hod_fac["faculty"]["user_id"])
+    assert default_admin.patch(f"/api/memberships/{hod_mem['id']}", json={"status": "SUSPENDED"}).status_code == 200
+    audit_actions = [a["action"] for a in default_admin.get("/api/roles").json()["audit_logs"]]
+    assert "CUSTOM_ROLE_CREATED" in audit_actions
+    assert "ROLE_ASSIGNED" in audit_actions
+    assert "MEMBERSHIP_STATUS_CHANGED" in audit_actions
+
+    # 4. Multi-child parent summary across two institutions
+    tok1 = default_admin.post(f"/api/students/{other_stu_id}/parent-link", json={"label": "Parent"}).json()["token"]
+    other_admin_res = sa.post(
+        "/api/super-admin/institutions",
+        json={"name": "Kids School", "code": "KIDSSCH", "institution_type": "SCHOOL", "admin_name": "KS Admin", "admin_email": "admin@kidssch.edu", "admin_password": "kids-password-1"},
+    )
+    assert other_admin_res.status_code == 200
+    ks = TestClient(app)
+    assert ks.post("/api/auth/login", json={"identifier": "admin@kidssch.edu", "password": "kids-password-1", "role": "ADMIN", "institution_code": "KIDSSCH"}).status_code == 200
+    ks_stu = ks.post("/api/students", json={"name": "Kid Two", "roll_number": "02", "enrollment_number": "KS-02", "semester": 5, "division": "A"}).json()
+    tok2 = ks.post(f"/api/students/{ks_stu['student']['id']}/parent-link", json={"label": "Parent"}).json()["token"]
+
+    multi = TestClient(app).post("/api/parent/multi-summary", json={"tokens": [tok1, tok2, "ap_invalid_token_xyz"]})
+    assert multi.status_code == 200, multi.text
+    payload = multi.json()
+    assert len(payload["children"]) == 2
+    assert len(payload["errors"]) == 1

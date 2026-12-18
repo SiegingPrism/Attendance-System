@@ -141,7 +141,7 @@ interface AttendanceContextType {
   permissions: string[];
   currentStudent: Student | null;
   currentFaculty: Faculty | null;
-  login: (identifier: string, password: string, role?: UserRole, institutionCode?: string) => Promise<UserRole>;
+  login: (identifier: string, password: string, role?: UserRole, institutionCode?: string, totpCode?: string) => Promise<UserRole>;
   logout: () => Promise<void>;
   switchInstitution: (institutionId: string) => Promise<void>;
   acceptInvite: (code: string) => Promise<{ joined_institution_name: string }>;
@@ -459,12 +459,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // ── Auth ──────────────────────────────────────────────────────────────────
 
   const login = useCallback(
-    async (identifier: string, password: string, role?: UserRole, institutionCode?: string): Promise<UserRole> => {
+    async (identifier: string, password: string, role?: UserRole, institutionCode?: string, totpCode?: string): Promise<UserRole> => {
       const res = await api<{ user: User }>('POST', '/api/auth/login', {
         identifier,
         password,
         role,
         institution_code: institutionCode || undefined,
+        totp_code: totpCode || undefined,
       });
       await refresh();
       return res.user.role;
