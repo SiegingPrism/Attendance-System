@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings
 from ..db import new_id, now_iso, row, transaction, use_postgres
-from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
+from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles, require_student_access
 from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
@@ -120,6 +120,7 @@ def _owned_session(conn, actor: Actor, session_id: str) -> dict:
 @router.post("/sessions")
 def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.take")
     if body.require_location and (body.latitude is None or body.longitude is None):
         raise HTTPException(400, "Location check needs the classroom's location. Allow location access and try again.")
     pending_alerts: list[dict] = []
@@ -158,6 +159,7 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
 @router.post("/sessions/{session_id}/close")
 def end_session(session_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.take")
     pending_alerts: list[dict] = []
     with transaction() as conn:
         sess = _owned_session(conn, actor, session_id)
@@ -176,6 +178,7 @@ def end_session(session_id: str, actor: Actor = Depends(current_actor)):
 @router.get("/sessions/{session_id}/qr")
 def session_qr(session_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.take")
     with transaction(write=False) as conn:
         sess = _owned_session(conn, actor, session_id)
     if sess["status"] != "ACTIVE":
@@ -350,6 +353,7 @@ def delete_face(student_id: str, actor: Actor = Depends(current_actor)):
 @router.put("/records")
 def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.edit")
     with transaction() as conn:
         sess = _owned_session(conn, actor, body.session_id)
         if not is_enrolled(conn, body.student_id, sess["class_id"], on_date=sess["start_time"][:10]):
@@ -368,6 +372,7 @@ def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
 @router.post("/roll-call")
 def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.take")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, on_date=body.date)
         req_key = (body.request_id or "").strip()

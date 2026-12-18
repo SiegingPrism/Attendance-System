@@ -24,6 +24,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
     currentInstitution,
     memberships,
     switchInstitution,
+    acceptInvite,
     currentStudent,
     isAuthenticated,
     logout,
@@ -42,6 +43,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
   const [activeDropdown, setActiveDropdown] = useState<'NONE' | 'ANNOUNCEMENTS' | 'REQUESTS' | 'CALCULATOR'>('NONE');
   const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinError, setJoinError] = useState('');
+  const [joinSuccess, setJoinSuccess] = useState('');
 
   // Calculator simulation state
   const [calcThreshold, setCalcThreshold] = useState<number>(minAttendanceThreshold || 0.75);
@@ -127,7 +133,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
             </div>
           </div>
 
-          {/* Workspace Switcher for multi-institution accounts */}
+          {/* Workspace Switcher & Join Institution for multi-institution accounts */}
           {memberships.length > 1 && currentInstitution && (
             <select
               aria-label="Switch institution workspace"
@@ -150,6 +156,21 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
                 </option>
               ))}
             </select>
+          )}
+          {isAuthenticated && currentRole !== 'SUPER_ADMIN' && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.28rem 0.6rem', fontSize: '0.75rem' }}
+              onClick={() => {
+                setJoinError('');
+                setJoinSuccess('');
+                setInviteCodeInput('');
+                setIsJoinModalOpen(true);
+              }}
+            >
+              Join Institution
+            </button>
           )}
 
           {/* Live session indicator (Faculty & Admin only — students shouldn't see faculty controls) */}
@@ -593,6 +614,69 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
       </header>
 
       {isPasswordModalOpen && <ChangePasswordModal onClose={() => setIsPasswordModalOpen(false)} />}
+
+      {isJoinModalOpen && (
+        <div
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem',
+          }}
+          onClick={() => setIsJoinModalOpen(false)}
+        >
+          <div
+            className="card"
+            style={{ width: '100%', maxWidth: 420, padding: '1.25rem', display: 'grid', gap: '0.85rem' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>Join Another Institution</h3>
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+              Enter an invitation code provided by an institution administrator to add that workspace to your account.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setJoinError('');
+                setJoinSuccess('');
+                setJoinBusy(true);
+                try {
+                  const res = await acceptInvite(inviteCodeInput.trim());
+                  setJoinSuccess(`Joined ${res.joined_institution_name}. You can now switch workspaces from the header.`);
+                  setInviteCodeInput('');
+                } catch (err) {
+                  setJoinError(err instanceof Error ? err.message : 'Unable to redeem invitation code.');
+                } finally {
+                  setJoinBusy(false);
+                }
+              }}
+              style={{ display: 'grid', gap: '0.75rem' }}
+            >
+              <input
+                required
+                placeholder="e.g. INV-1A2B3C4D"
+                value={inviteCodeInput}
+                onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
+                className="input"
+              />
+              {joinError && (
+                <div style={{ fontSize: '0.8rem', color: '#b91c1c', background: '#fef2f2', padding: '0.5rem 0.75rem', borderRadius: 6 }}>
+                  {joinError}
+                </div>
+              )}
+              {joinSuccess && (
+                <div style={{ fontSize: '0.8rem', color: '#166534', background: '#dcfce7', padding: '0.5rem 0.75rem', borderRadius: 6 }}>
+                  {joinSuccess}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setIsJoinModalOpen(false)}>Close</button>
+                <button type="submit" className="btn btn-primary" disabled={joinBusy}>
+                  {joinBusy ? 'Joining…' : 'Join Workspace'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal for new request if triggered from navbar */}
       <CorrectionRequestModal

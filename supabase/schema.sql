@@ -62,22 +62,22 @@ ALTER TABLE subjects ADD COLUMN IF NOT EXISTS syllabus TEXT;
 
 CREATE TABLE IF NOT EXISTS faculty (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     department_id TEXT,
-    employee_id CITEXT NOT NULL UNIQUE,
+    employee_id CITEXT NOT NULL,
     designation TEXT NOT NULL DEFAULT 'Assistant Professor',
     avatar TEXT
 );
 
 CREATE TABLE IF NOT EXISTS students (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     roll_number TEXT NOT NULL,
-    enrollment_number CITEXT NOT NULL UNIQUE,
+    enrollment_number CITEXT NOT NULL,
     department_id TEXT,
     semester INTEGER NOT NULL,
     division TEXT NOT NULL,
@@ -358,11 +358,15 @@ ALTER TABLE lecture_overrides ADD COLUMN IF NOT EXISTS institution_id TEXT NOT N
 
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key;
 ALTER TABLE faculty DROP CONSTRAINT IF EXISTS faculty_employee_id_key;
+ALTER TABLE faculty DROP CONSTRAINT IF EXISTS faculty_user_id_key;
 ALTER TABLE students DROP CONSTRAINT IF EXISTS students_enrollment_number_key;
+ALTER TABLE students DROP CONSTRAINT IF EXISTS students_user_id_key;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_inst_email ON users(institution_id, LOWER(email));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_inst_emp ON faculty(institution_id, LOWER(employee_id));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_inst_user ON faculty(institution_id, user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_students_inst_enroll ON students(institution_id, LOWER(enrollment_number));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_students_inst_user ON students(institution_id, user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_departments_inst_code ON departments(institution_id, LOWER(code));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_subjects_inst_code ON subjects(institution_id, LOWER(code));
 

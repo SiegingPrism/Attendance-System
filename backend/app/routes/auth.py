@@ -160,6 +160,12 @@ def switch_institution(body: SwitchInstitutionIn, request: Request, actor: Actor
             (body.institution_id, hash_token(token)),
         )
         updated = load_actor(conn, actor.user["id"], body.institution_id)
+        if not updated:
+            raise HTTPException(401, "Account no longer exists.")
+        if updated.role == "STUDENT" and not updated.student:
+            raise HTTPException(403, "Student profile missing for this institution.")
+        if updated.role == "FACULTY" and not updated.faculty:
+            raise HTTPException(403, "Faculty profile missing for this institution.")
     return {
         "user": updated.user,
         "student_id": updated.student["id"] if updated.student else None,
@@ -211,6 +217,30 @@ def accept_invite(body: AcceptInviteIn, actor: Actor = Depends(current_actor)):
                 (new_id("mem"), actor.user["id"], inv["institution_id"], inv["role"], inv.get("custom_role_id"), now_iso()),
             )
         conn.execute("UPDATE institution_invites SET uses_count = uses_count + 1 WHERE id = ?", (inv["id"],))
+        if inv["role"] == "FACULTY" and not conn.execute(
+            "SELECT 1 FROM faculty WHERE user_id = ? AND institution_id = ?",
+            (actor.user["id"], inv["institution_id"]),
+        ).fetchone():
+            n = conn.execute("SELECT COUNT(*) FROM faculty WHERE institution_id = ?", (inv["institution_id"],)).fetchone()[0] + 101
+            while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? AND institution_id = ?", (f"EMP-{n}", inv["institution_id"])).fetchone():
+                n += 1
+            conn.execute(
+                """INSERT INTO faculty (id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id)
+                   VALUES (?,?,?,?,?,?,?,NULL,?)""",
+                (new_id("fac"), actor.user["id"], actor.user["name"], actor.user["email"], "dept-general", f"EMP-{n}", "Visiting Faculty", inv["institution_id"]),
+            )
+        elif inv["role"] == "STUDENT" and not conn.execute(
+            "SELECT 1 FROM students WHERE user_id = ? AND institution_id = ?",
+            (actor.user["id"], inv["institution_id"]),
+        ).fetchone():
+            n = conn.execute("SELECT COUNT(*) FROM students WHERE institution_id = ?", (inv["institution_id"],)).fetchone()[0] + 1
+            while conn.execute("SELECT 1 FROM students WHERE enrollment_number = ? AND institution_id = ?", (f"MEM-{n:04d}", inv["institution_id"])).fetchone():
+                n += 1
+            conn.execute(
+                """INSERT INTO students (id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,NULL,?)""",
+                (new_id("stu"), actor.user["id"], actor.user["name"], actor.user["email"], str(n), f"MEM-{n:04d}", "dept-general", 1, "A", inv["institution_id"]),
+            )
         updated = load_actor(conn, actor.user["id"], actor.institution_id)
     return {
         "joined_institution_id": inv["institution_id"],

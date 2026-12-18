@@ -52,14 +52,17 @@ def test_custom_roles_granular_permissions(server):
         json={"current_password": temp_pw, "new_password": "AuditorStrongPassword!1"},
     ).status_code == 200
 
-    # Allowed: view state & export backup
+    # Allowed: view state (filtered to permitted collections) & export backup
     me = aud_client.get("/api/auth/me").json()
     assert me["custom_role"]["id"] == auditor_role_id
     assert "reports.export" in me["permissions"]
-    assert aud_client.get("/api/state").status_code == 200
+    aud_state = aud_client.get("/api/state").json()
+    assert len(aud_state["students"]) > 0
+    assert aud_state["faculty"] == []
+    assert aud_state["classes"] == []
     assert aud_client.get("/api/admin/backup").status_code == 200
 
-    # Blocked: mutating students, settings, or roles
+    # Blocked: mutating students, settings, roles, or taking/editing attendance
     assert aud_client.post(
         "/api/students",
         json={"name": "Blocked", "roll_number": "77", "semester": 3, "division": "A"},
@@ -68,6 +71,18 @@ def test_custom_roles_granular_permissions(server):
     assert aud_client.post(
         "/api/roles",
         json={"name": "Escalated", "base_role": "ADMIN", "permissions": ["roles.manage"]},
+    ).status_code == 403
+    assert aud_client.post(
+        "/api/sessions",
+        json={"class_id": "cls-dbms-3a", "topic": "Audit", "mode": "QR"},
+    ).status_code == 403
+    assert aud_client.post(
+        "/api/roll-call",
+        json={"class_id": "cls-dbms-3a", "date": "2026-12-18", "topic": "Audit", "roster": []},
+    ).status_code == 403
+    assert aud_client.put(
+        "/api/records",
+        json={"session_id": "sess-1", "student_id": "stu-1", "status": "PRESENT"},
     ).status_code == 403
 
 
@@ -132,3 +147,79 @@ def test_multi_institution_invite_and_workspace_switch(server):
     # Suspending Partner College B blocks switching to it
     assert sa.patch(f"/api/super-admin/institutions/{b_id}", json={"status": "SUSPENDED"}).status_code == 200
     assert fac.post("/api/auth/switch-institution", json={"institution_id": b_id}).status_code == 403
+
+
+def test_professor_two_colleges_independent_employee_ids(server):
+    sa = TestClient(app)
+    assert sa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    c1 = sa.post(
+        "/api/super-admin/institutions",
+        json={
+            "name": "Dual College 1",
+            "code": "DUAL1",
+            "institution_type": "COLLEGE",
+            "admin_name": "Admin 1",
+            "admin_email": "admin@dual1.edu",
+            "admin_password": "dual-password-1",
+        },
+    ).json()["institution"]["id"]
+    c2 = sa.post(
+        "/api/super-admin/institutions",
+        json={
+            "name": "Dual College 2",
+            "code": "DUAL2",
+            "institution_type": "COLLEGE",
+            "admin_name": "Admin 2",
+            "admin_email": "admin@dual2.edu",
+            "admin_password": "dual-password-2",
+        },
+    ).json()["institution"]["id"]
+
+    a1 = TestClient(app)
+    assert a1.post("/api/auth/login", json={"identifier": "admin@dual1.edu", "password": "dual-password-1", "role": "ADMIN", "institution_code": "DUAL1"}).status_code == 200
+    a2 = TestClient(app)
+    assert a2.post("/api/auth/login", json={"identifier": "admin@dual2.edu", "password": "dual-password-2", "role": "ADMIN", "institution_code": "DUAL2"}).status_code == 200
+
+    prof = a1.post(
+        "/api/faculty",
+        json={"name": "Prof Dual", "email": "prof.dual@shared.edu", "employee_id": "EMP-DUAL-1", "department_id": "dept-1"},
+    )
+    assert prof.status_code == 200, prof.text
+    prof_pw = prof.json()["temp_password"]
+
+    # Add same account to College 2 with an independent employee_id
+    mem2 = a2.post(
+        "/api/memberships",
+        json={"email": "prof.dual@shared.edu", "role": "FACULTY", "employee_id": "EMP-DUAL-2"},
+    )
+    assert mem2.status_code == 200, mem2.text
+
+    p_client = TestClient(app)
+    assert p_client.post("/api/auth/login", json={"identifier": "prof.dual@shared.edu", "password": prof_pw, "role": "FACULTY", "institution_code": "DUAL1"}).status_code == 200
+    assert p_client.post("/api/auth/change-password", json={"current_password": prof_pw, "new_password": "DualProfStrong!1"}).status_code == 200
+
+    # In College 1: faculty profile has EMP-DUAL-1
+    st1 = p_client.get("/api/state").json()
+    f1_id = st1["me"]["faculty_id"]
+    f1_row = next(f for f in st1["faculty"] if f["id"] == f1_id)
+    assert f1_row["employee_id"] == "EMP-DUAL-1"
+
+    # Switch to College 2: independent faculty profile has EMP-DUAL-2
+    sw2 = p_client.post("/api/auth/switch-institution", json={"institution_id": c2})
+    assert sw2.status_code == 200, sw2.text
+    st2 = p_client.get("/api/state").json()
+    assert st2["institution"]["id"] == c2
+    f2_id = st2["me"]["faculty_id"]
+    assert f2_id != f1_id
+    f2_row = next(f for f in st2["faculty"] if f["id"] == f2_id)
+    assert f2_row["employee_id"] == "EMP-DUAL-2"
+
+    # Exhausted / invalid invite handling
+    inv = a2.post("/api/invites", json={"role": "FACULTY", "expires_days": 1, "max_uses": 1}).json()
+    assert p_client.post("/api/auth/accept-invite", json={"code": inv["code"]}).status_code == 200
+    assert p_client.post("/api/auth/accept-invite", json={"code": inv["code"]}).status_code == 409
+    assert p_client.post("/api/auth/accept-invite", json={"code": "INV-INVALID"}).status_code == 404

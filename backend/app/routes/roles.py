@@ -42,6 +42,7 @@ class AddMemberIn(BaseModel):
     role: Literal["ADMIN", "FACULTY", "STUDENT"] = "FACULTY"
     custom_role_id: str | None = None
     department_id: str | None = None
+    employee_id: str | None = Field(default=None, max_length=30)
 
 
 @router.get("/roles")
@@ -223,6 +224,35 @@ def add_member_by_email(body: AddMemberIn, actor: Actor = Depends(current_actor)
                    (id, user_id, institution_id, role, custom_role_id, department_id, is_default, status, created_at)
                    VALUES (?,?,?,?,?,?,0,'ACTIVE',?)""",
                 (new_id("mem"), user["id"], actor.institution_id, role_to_assign, body.custom_role_id, body.department_id, now_iso()),
+            )
+        if role_to_assign == "FACULTY" and not conn.execute(
+            "SELECT 1 FROM faculty WHERE user_id = ? AND institution_id = ?",
+            (user["id"], actor.institution_id),
+        ).fetchone():
+            emp = (body.employee_id or "").strip()
+            if not emp:
+                n = conn.execute("SELECT COUNT(*) FROM faculty WHERE institution_id = ?", (actor.institution_id,)).fetchone()[0] + 101
+                while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? AND institution_id = ?", (f"EMP-{n}", actor.institution_id)).fetchone():
+                    n += 1
+                emp = f"EMP-{n}"
+            elif conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? COLLATE NOCASE AND institution_id = ?", (emp, actor.institution_id)).fetchone():
+                raise HTTPException(409, f"Employee ID {emp} already exists in this institution.")
+            conn.execute(
+                """INSERT INTO faculty (id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id)
+                   VALUES (?,?,?,?,?,?,?,NULL,?)""",
+                (new_id("fac"), user["id"], user["name"], user["email"], body.department_id or "dept-general", emp, "Visiting Faculty", actor.institution_id),
+            )
+        elif role_to_assign == "STUDENT" and not conn.execute(
+            "SELECT 1 FROM students WHERE user_id = ? AND institution_id = ?",
+            (user["id"], actor.institution_id),
+        ).fetchone():
+            n = conn.execute("SELECT COUNT(*) FROM students WHERE institution_id = ?", (actor.institution_id,)).fetchone()[0] + 1
+            while conn.execute("SELECT 1 FROM students WHERE enrollment_number = ? AND institution_id = ?", (f"MEM-{n:04d}", actor.institution_id)).fetchone():
+                n += 1
+            conn.execute(
+                """INSERT INTO students (id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,NULL,?)""",
+                (new_id("stu"), user["id"], user["name"], user["email"], str(n), f"MEM-{n:04d}", body.department_id or "dept-general", 1, "A", actor.institution_id),
             )
         log_audit(conn, actor, "MEMBERSHIP_ADDED", reason=f"{email} as {role_to_assign}", institution_id=actor.institution_id)
     return {"ok": True, "user_id": user["id"], "role": role_to_assign}

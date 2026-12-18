@@ -35,8 +35,10 @@ export const AdminDashboard: React.FC = () => {
     removeStudent, removeFaculty, removeClass, departments,
     academicTerms, activeTerm, createTerm, updateTerm, closeTerm, activateTerm,
     currentInstitution,
+    permissions,
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
+  const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
 
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'ROLES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -299,12 +301,16 @@ export const AdminDashboard: React.FC = () => {
           <p>Academic Year 2025–26 · College-wide attendance management and reporting</p>
         </div>
         <div className="page-header-actions">
-          <button className="btn btn-primary" onClick={() => setIsAddStudentOpen(true)}>
-            <Plus size={14} /> Add Student
-          </button>
-          <button className="btn btn-secondary" onClick={() => setIsImportModalOpen(true)}>
-            <Upload size={14} /> Import CSV / Excel
-          </button>
+          {can('students.manage') && (
+            <>
+              <button className="btn btn-primary" onClick={() => setIsAddStudentOpen(true)}>
+                <Plus size={14} /> Add Student
+              </button>
+              <button className="btn btn-secondary" onClick={() => setIsImportModalOpen(true)}>
+                <Upload size={14} /> Import CSV / Excel
+              </button>
+            </>
+          )}
           <button className="btn btn-secondary" onClick={() => setIsCalendarOpen(true)}>
             <Calendar size={14} /> Academic Calendar
           </button>
@@ -427,15 +433,15 @@ export const AdminDashboard: React.FC = () => {
         {/* Tab nav */}
         <div className="tab-list" style={{ marginBottom: '1.5rem' }}>
           {([
-            { id: 'REPORTS',  label: 'Attendance Reports', Icon: FileSpreadsheet },
-            { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap  },
-            { id: 'FACULTY',  label: terms.teacherLabelPlural, Icon: Users          },
-            { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar       },
-            { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`,     Icon: Calendar       },
-            { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert    },
-            { id: 'AUDIT',    label: 'Audit Logs',         Icon: History        },
-            { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings       },
-          ] as const).map(({ id, label, Icon }) => (
+            { id: 'REPORTS',  label: 'Attendance Reports', Icon: FileSpreadsheet, show: can('reports.view') },
+            { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap,   show: can('students.view') },
+            { id: 'FACULTY',  label: terms.teacherLabelPlural, Icon: Users,       show: can('faculty.view') },
+            { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar,        show: can('classes.view') },
+            { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`, Icon: Calendar, show: can('terms.manage') },
+            { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert,     show: can('roles.manage') },
+            { id: 'AUDIT',    label: 'Audit Logs',         Icon: History,         show: can('audit.view') },
+            { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings,        show: can('settings.manage') },
+          ] as const).filter((t) => t.show).map(({ id, label, Icon }) => (
             <button
               key={id}
               className={`tab-btn${activeTab === id ? ' active' : ''}`}
@@ -910,15 +916,19 @@ export const AdminDashboard: React.FC = () => {
                     style={{ paddingLeft: '1.85rem', width: 190 }}
                   />
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={() => setIsAddStudentOpen(true)}>
-                  <Plus size={13} /> Add Student
-                </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => setIsImportModalOpen(true)}>
-                  <Upload size={13} /> Import CSV / Excel
-                </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => setIsPromoteModalOpen(true)}>
-                  <ArrowUpCircle size={13} /> Promote Semester
-                </button>
+                {can('students.manage') && (
+                  <>
+                    <button className="btn btn-primary btn-sm" onClick={() => setIsAddStudentOpen(true)}>
+                      <Plus size={13} /> Add Student
+                    </button>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setIsImportModalOpen(true)}>
+                      <Upload size={13} /> Import CSV / Excel
+                    </button>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setIsPromoteModalOpen(true)}>
+                      <ArrowUpCircle size={13} /> Promote {terms.cohortUnit}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 

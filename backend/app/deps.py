@@ -112,12 +112,12 @@ def load_actor(conn: sqlite3.Connection, user_id: str, active_institution_id: st
         actor.student = row(conn.execute(
             "SELECT * FROM students WHERE user_id = ? AND institution_id = ?",
             (user_id, inst_id),
-        ).fetchone()) or row(conn.execute("SELECT * FROM students WHERE user_id = ?", (user_id,)).fetchone())
+        ).fetchone())
     elif effective_role == "FACULTY":
         actor.faculty = row(conn.execute(
             "SELECT * FROM faculty WHERE user_id = ? AND institution_id = ?",
             (user_id, inst_id),
-        ).fetchone()) or row(conn.execute("SELECT * FROM faculty WHERE user_id = ?", (user_id,)).fetchone())
+        ).fetchone())
     return actor
 
 

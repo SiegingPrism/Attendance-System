@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from ..db import now_iso, rows, transaction, use_postgres
-from ..deps import Actor, current_actor
+from ..deps import Actor, current_actor, has_permission
 from ..services import all_rows, bools, get_institution_threshold, session_out, student_out
 
 router = APIRouter(prefix="/api", tags=["state"])
@@ -62,18 +62,31 @@ def get_state(actor: Actor = Depends(current_actor)):
     }
 
     if actor.is_admin or actor.is_super_admin:
+        can_stu = has_permission(actor, "students.view")
+        can_fac = has_permission(actor, "faculty.view")
+        can_cls = has_permission(actor, "classes.view")
+        can_rep = has_permission(actor, "reports.view")
+        can_users = has_permission(actor, "roles.manage") or can_stu or can_fac
+        if not can_fac:
+            tasks["faculty"] = lambda c: []
+        if not can_cls:
+            tasks["departments"] = lambda c: []
+            tasks["subjects"] = lambda c: []
+            tasks["classes"] = lambda c: []
+            tasks["extra_classes"] = lambda c: []
+            tasks["substitutions"] = lambda c: []
         tasks.update({
-            "users": lambda c: all_rows(c, f"SELECT {USER_COLS} FROM users WHERE institution_id = ? ORDER BY role, name", (inst,)),
-            "students_raw": lambda c: all_rows(c, "SELECT * FROM students WHERE institution_id = ? ORDER BY semester, division, roll_number", (inst,)),
-            "faces": lambda c: _faces(c, None),
-            "enrollments": lambda c: all_rows(c, "SELECT * FROM enrollments WHERE institution_id = ?", (inst,)),
-            "enrollment_suspensions": lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions WHERE institution_id = ?", (inst,)),
-            "enrollment_periods": lambda c: all_rows(c, "SELECT * FROM enrollment_periods WHERE institution_id = ?", (inst,)),
-            "sessions": lambda c: [session_out(s) for s in all_rows(c, "SELECT * FROM sessions WHERE institution_id = ? ORDER BY start_time DESC", (inst,))],
-            "records": lambda c: all_rows(c, "SELECT * FROM records WHERE institution_id = ?", (inst,)),
-            "correction_requests": lambda c: all_rows(c, "SELECT * FROM correction_requests WHERE institution_id = ? ORDER BY created_at DESC", (inst,)),
-            "leave_applications": lambda c: all_rows(c, "SELECT * FROM leave_applications WHERE institution_id = ? ORDER BY applied_at DESC", (inst,)),
-            "lecture_overrides": lambda c: all_rows(c, "SELECT * FROM lecture_overrides WHERE institution_id = ? ORDER BY original_date DESC, created_at DESC", (inst,)),
+            "users": (lambda c: all_rows(c, f"SELECT {USER_COLS} FROM users WHERE institution_id = ? ORDER BY role, name", (inst,))) if can_users else (lambda c: []),
+            "students_raw": (lambda c: all_rows(c, "SELECT * FROM students WHERE institution_id = ? ORDER BY semester, division, roll_number", (inst,))) if can_stu else (lambda c: []),
+            "faces": (lambda c: _faces(c, None)) if can_stu else (lambda c: {}),
+            "enrollments": (lambda c: all_rows(c, "SELECT * FROM enrollments WHERE institution_id = ?", (inst,))) if can_stu else (lambda c: []),
+            "enrollment_suspensions": (lambda c: all_rows(c, "SELECT * FROM enrollment_suspensions WHERE institution_id = ?", (inst,))) if can_stu else (lambda c: []),
+            "enrollment_periods": (lambda c: all_rows(c, "SELECT * FROM enrollment_periods WHERE institution_id = ?", (inst,))) if can_stu else (lambda c: []),
+            "sessions": (lambda c: [session_out(s) for s in all_rows(c, "SELECT * FROM sessions WHERE institution_id = ? ORDER BY start_time DESC", (inst,))]) if can_rep else (lambda c: []),
+            "records": (lambda c: all_rows(c, "SELECT * FROM records WHERE institution_id = ?", (inst,))) if can_rep else (lambda c: []),
+            "correction_requests": (lambda c: all_rows(c, "SELECT * FROM correction_requests WHERE institution_id = ? ORDER BY created_at DESC", (inst,))) if can_rep else (lambda c: []),
+            "leave_applications": (lambda c: all_rows(c, "SELECT * FROM leave_applications WHERE institution_id = ? ORDER BY applied_at DESC", (inst,))) if can_rep else (lambda c: []),
+            "lecture_overrides": (lambda c: all_rows(c, "SELECT * FROM lecture_overrides WHERE institution_id = ? ORDER BY original_date DESC, created_at DESC", (inst,))) if can_cls else (lambda c: []),
         })
         res = _run_queries(tasks)
         students = [student_out(s, res["faces"].get(s["id"]), include_face_detail=True) for s in res["students_raw"]]

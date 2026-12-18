@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS subjects (
 
 CREATE TABLE IF NOT EXISTS faculty (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     department_id TEXT,
@@ -84,12 +84,13 @@ CREATE TABLE IF NOT EXISTS faculty (
     designation TEXT NOT NULL DEFAULT 'Assistant Professor',
     avatar TEXT,
     institution_id TEXT NOT NULL DEFAULT 'inst-default',
-    UNIQUE (institution_id, employee_id)
+    UNIQUE (institution_id, employee_id),
+    UNIQUE (institution_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS students (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     roll_number TEXT NOT NULL,
@@ -99,7 +100,8 @@ CREATE TABLE IF NOT EXISTS students (
     division TEXT NOT NULL,
     avatar TEXT,
     institution_id TEXT NOT NULL DEFAULT 'inst-default',
-    UNIQUE (institution_id, enrollment_number)
+    UNIQUE (institution_id, enrollment_number),
+    UNIQUE (institution_id, user_id)
 );
 
 -- Face embeddings: one row per student, several 128-D samples each.
@@ -642,8 +644,8 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
     students_sql = _table_sql(conn, "students")
 
     rebuild_users = bool(users_sql) and ("SUPER_ADMIN" not in users_sql or "UNIQUE (institution_id, email)" not in users_sql)
-    rebuild_faculty = bool(faculty_sql) and ("UNIQUE (institution_id, employee_id)" not in faculty_sql)
-    rebuild_students = bool(students_sql) and ("UNIQUE (institution_id, enrollment_number)" not in students_sql)
+    rebuild_faculty = bool(faculty_sql) and ("UNIQUE (institution_id, employee_id)" not in faculty_sql or "UNIQUE (institution_id, user_id)" not in faculty_sql)
+    rebuild_students = bool(students_sql) and ("UNIQUE (institution_id, enrollment_number)" not in students_sql or "UNIQUE (institution_id, user_id)" not in students_sql)
     if not (rebuild_users or rebuild_faculty or rebuild_students):
         return
 
@@ -683,7 +685,7 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
             conn.execute("""
                 CREATE TABLE _new_faculty (
                     id TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     name TEXT NOT NULL,
                     email TEXT NOT NULL,
                     department_id TEXT,
@@ -691,7 +693,8 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
                     designation TEXT NOT NULL DEFAULT 'Assistant Professor',
                     avatar TEXT,
                     institution_id TEXT NOT NULL DEFAULT 'inst-default',
-                    UNIQUE (institution_id, employee_id)
+                    UNIQUE (institution_id, employee_id),
+                    UNIQUE (institution_id, user_id)
                 )
             """)
             conn.execute("""
@@ -708,7 +711,7 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
             conn.execute("""
                 CREATE TABLE _new_students (
                     id TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     name TEXT NOT NULL,
                     email TEXT NOT NULL,
                     roll_number TEXT NOT NULL,
@@ -718,7 +721,8 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
                     division TEXT NOT NULL,
                     avatar TEXT,
                     institution_id TEXT NOT NULL DEFAULT 'inst-default',
-                    UNIQUE (institution_id, enrollment_number)
+                    UNIQUE (institution_id, enrollment_number),
+                    UNIQUE (institution_id, user_id)
                 )
             """)
             conn.execute("""

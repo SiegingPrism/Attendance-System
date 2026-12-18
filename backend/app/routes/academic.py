@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..db import DEFAULT_INSTITUTION_ID, new_id, now_iso, row, rows, transaction
-from ..deps import Actor, current_actor, require_class_access, require_roles, require_student_access
+from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles, require_student_access
 from ..security import hash_token
 from ..services import active_term, add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_institution_threshold, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
 
@@ -76,6 +76,7 @@ def submit_correction(body: CorrectionIn, actor: Actor = Depends(current_actor))
 @router.post("/corrections/{request_id}/review")
 def review_correction(request_id: str, body: ReviewIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.edit")
     with transaction() as conn:
         req = row(conn.execute("SELECT * FROM correction_requests WHERE id = ?", (request_id,)).fetchone())
         if not req:
@@ -157,6 +158,7 @@ def apply_leave(body: LeaveIn, actor: Actor = Depends(current_actor)):
 @router.post("/leaves/{leave_id}/review")
 def review_leave(leave_id: str, body: ReviewIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    require_permission(actor, "attendance.edit")
     with transaction() as conn:
         leave = row(conn.execute("SELECT * FROM leave_applications WHERE id = ?", (leave_id,)).fetchone())
         if not leave:
@@ -184,6 +186,10 @@ class AnnouncementIn(BaseModel):
 @router.post("/announcements")
 def post_announcement(body: AnnouncementIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
+    if actor.is_admin:
+        require_permission(actor, "settings.manage")
+    else:
+        require_permission(actor, "attendance.take")
     with transaction() as conn:
         return add_announcement(conn, body.title.strip(), body.content.strip(), body.category, actor.user["name"], actor.institution_id)
 
@@ -308,6 +314,7 @@ class NoticeIn(BaseModel):
 def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
     """Send attendance warnings via SMTP email or WhatsApp/SMS webhook (queued in outbox if unconfigured)."""
     require_roles(actor, "ADMIN")
+    require_permission(actor, "settings.manage")
     sent = queued = failed = 0
     with transaction() as conn:
         for sid in dict.fromkeys(body.student_ids):
@@ -334,6 +341,8 @@ def dispatch_notices(body: NoticeIn, actor: Actor = Depends(current_actor)):
 @router.get("/audit-logs")
 def list_audit_logs(actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "FACULTY")
+    if actor.is_admin:
+        require_permission(actor, "audit.view")
     with transaction(write=False) as conn:
         if actor.is_admin:
             logs = all_rows(conn, "SELECT * FROM audit_logs WHERE institution_id = ? ORDER BY created_at DESC LIMIT 200", (actor.institution_id,))
@@ -529,6 +538,7 @@ class FollowUpIn(BaseModel):
 @router.get("/admin/missed-sessions")
 def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "reports.view")
     span = max(1, min(days, 30))
     today = date.today()
     win_end = today.isoformat()
@@ -668,6 +678,7 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
 @router.post("/admin/missed-sessions/cancel")
 def cancel_missed_lecture(body: CancelLectureIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
+    require_permission(actor, "classes.manage")
     ts = now_iso()
     with transaction() as conn:
         cls = row(conn.execute("SELECT id, schedule_time, room FROM classes WHERE id = ? AND institution_id = ?", (body.class_id, actor.institution_id)).fetchone())
