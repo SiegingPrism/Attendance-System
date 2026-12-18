@@ -47,14 +47,17 @@ class StudentIn(BaseModel):
     department_id: str | None = None
 
 
-def _create_student(conn, data: StudentIn, institution_id: str = DEFAULT_INSTITUTION_ID) -> tuple[dict, str]:
+def _create_student(conn, data: StudentIn, institution_id: str) -> tuple[dict, str]:
     name = data.name.strip()
     roll = data.roll_number.strip()
     division = data.division.strip().upper()
     enrollment = (data.enrollment_number or "").strip()
     if not enrollment:
         enrollment = f"EN{now_iso()[:4]}{data.semester}{division}{roll.zfill(2)}"
-    if conn.execute("SELECT 1 FROM students WHERE enrollment_number = ? COLLATE NOCASE", (enrollment,)).fetchone():
+    if conn.execute(
+        "SELECT 1 FROM students WHERE enrollment_number = ? COLLATE NOCASE AND institution_id = ?",
+        (enrollment, institution_id),
+    ).fetchone():
         raise HTTPException(409, f"Enrollment number {enrollment} already exists.")
     if conn.execute(
         "SELECT 1 FROM students WHERE roll_number = ? AND semester = ? AND division = ? AND institution_id = ?",
@@ -464,7 +467,7 @@ class ClassPatch(BaseModel):
     day_of_week: str | None = Field(default=None, max_length=20)
 
 
-def _insert_class(conn, data: dict, institution_id: str = DEFAULT_INSTITUTION_ID) -> dict:
+def _insert_class(conn, data: dict, institution_id: str) -> dict:
     data = {**data, "id": new_id("cls"), "division": data["division"].strip().upper(), "institution_id": institution_id}
     if not conn.execute("SELECT 1 FROM subjects WHERE id = ? AND institution_id = ?", (data["subject_id"], institution_id)).fetchone():
         raise HTTPException(400, "Unknown subject.")
@@ -951,7 +954,9 @@ def download_backup(actor: Actor = Depends(current_actor)):
     with transaction(write=False) as conn:
         for tbl in BACKUP_TABLES:
             if tbl == "settings":
-                tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl}").fetchall())
+                inst_row = row(conn.execute("SELECT min_attendance_threshold FROM institutions WHERE id = ?", (actor.institution_id,)).fetchone())
+                thresh = float(inst_row["min_attendance_threshold"]) if inst_row and inst_row.get("min_attendance_threshold") is not None else 0.75
+                tables[tbl] = [{"key": "min_attendance_threshold", "value": str(thresh)}]
             else:
                 tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl} WHERE institution_id = ?", (actor.institution_id,)).fetchall())
     return {"exported_at": now_iso(), "tables": tables}

@@ -347,3 +347,13 @@ ALTER TABLE parent_tokens ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL 
 ALTER TABLE academic_terms ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
 ALTER TABLE cancelled_lectures ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
 ALTER TABLE lecture_overrides ADD COLUMN IF NOT EXISTS institution_id TEXT NOT NULL DEFAULT 'inst-default';
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key;
+ALTER TABLE faculty DROP CONSTRAINT IF EXISTS faculty_employee_id_key;
+ALTER TABLE students DROP CONSTRAINT IF EXISTS students_enrollment_number_key;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_inst_email ON users(institution_id, LOWER(email));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_faculty_inst_emp ON faculty(institution_id, LOWER(employee_id));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_students_inst_enroll ON students(institution_id, LOWER(enrollment_number));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_departments_inst_code ON departments(institution_id, LOWER(code));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_subjects_inst_code ON subjects(institution_id, LOWER(code));

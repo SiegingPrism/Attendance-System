@@ -39,13 +39,14 @@ CREATE TABLE IF NOT EXISTS institutions (
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT NOT NULL COLLATE NOCASE,
     role TEXT NOT NULL CHECK (role IN ('STUDENT','FACULTY','ADMIN','SUPER_ADMIN')),
     avatar TEXT,
     password_hash TEXT NOT NULL,
     must_change_password INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    institution_id TEXT NOT NULL DEFAULT 'inst-default'
+    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+    UNIQUE (institution_id, email)
 );
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -77,9 +78,11 @@ CREATE TABLE IF NOT EXISTS faculty (
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     department_id TEXT,
-    employee_id TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    employee_id TEXT NOT NULL COLLATE NOCASE,
     designation TEXT NOT NULL DEFAULT 'Assistant Professor',
-    avatar TEXT
+    avatar TEXT,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+    UNIQUE (institution_id, employee_id)
 );
 
 CREATE TABLE IF NOT EXISTS students (
@@ -88,11 +91,13 @@ CREATE TABLE IF NOT EXISTS students (
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     roll_number TEXT NOT NULL,
-    enrollment_number TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    enrollment_number TEXT NOT NULL COLLATE NOCASE,
     department_id TEXT,
     semester INTEGER NOT NULL,
     division TEXT NOT NULL,
-    avatar TEXT
+    avatar TEXT,
+    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+    UNIQUE (institution_id, enrollment_number)
 );
 
 -- Face embeddings: one row per student, several 128-D samples each.

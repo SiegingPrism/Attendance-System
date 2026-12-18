@@ -19,6 +19,7 @@ import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
 import { estimateUpcomingLectures, filterRecordsByTerm } from '../../utils/attendanceCalc';
 import { exportStudentTimetableICS } from '../../utils/exportUtils';
+import { getTerminology } from '../../utils/terminology';
 
 export const StudentDashboard: React.FC = () => {
   const {
@@ -40,7 +41,9 @@ export const StudentDashboard: React.FC = () => {
     notifications,
     createParentLink,
     getStudentEnrolledClassIds,
+    currentInstitution,
   } = useAttendance();
+  const terms = getTerminology(currentInstitution?.institution_type);
 
   const [isQRScannerOpen, setIsQRScannerOpen] = useState(false);
   const [isCorrectionOpen, setIsCorrectionOpen] = useState(false);
@@ -107,7 +110,7 @@ export const StudentDashboard: React.FC = () => {
         <div className="page-header-left">
           <h1>Hi, {currentStudent.name.split(' ')[0]} 👋</h1>
           <p>
-            Roll {currentStudent.roll_number} · Semester {currentStudent.semester} · Division {currentStudent.division} · {currentStudent.enrollment_number}
+            Roll {currentStudent.roll_number} · {terms.cohortUnit} {currentStudent.semester} · {terms.groupUnit} {currentStudent.division} · {currentStudent.enrollment_number}
             {viewingTerm ? ` · ${viewingTerm.name}` : ''}
           </p>
         </div>
@@ -440,7 +443,7 @@ export const StudentDashboard: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Award size={15} color="var(--blue-600)" />
               <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--gray-900)' }}>
-                Semester Standing
+                {terms.cohortUnit} Standing
               </span>
             </div>
             <span
@@ -552,7 +555,7 @@ export const StudentDashboard: React.FC = () => {
                 <Calendar size={16} color="var(--blue-600)" /> Today's Lecture Timetable
               </div>
               <div className="section-subtitle">
-                Semester {currentStudent.semester} · Division {currentStudent.division} · Room schedules
+                {terms.cohortUnit} {currentStudent.semester} · {terms.groupUnit} {currentStudent.division} · Room schedules
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -581,7 +584,7 @@ export const StudentDashboard: React.FC = () => {
                   borderRadius: 'var(--r-sm)',
                 }}
               >
-                {myEnrolledClasses.length} Lectures
+                {myEnrolledClasses.length} {terms.lectureLabelPlural}
               </span>
             </div>
           </div>

@@ -290,14 +290,14 @@ def deliver_alert(
     return status, error
 
 
-def get_institution_threshold(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUTION_ID) -> float:
+def get_institution_threshold(conn: sqlite3.Connection, institution_id: str) -> float:
     r = conn.execute("SELECT min_attendance_threshold FROM institutions WHERE id = ?", (institution_id,)).fetchone()
     if r and r[0] is not None:
         return float(r[0])
     return float(get_setting(conn, "min_attendance_threshold", 0.75))
 
 
-def active_term(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUTION_ID) -> dict[str, Any] | None:
+def active_term(conn: sqlite3.Connection, institution_id: str) -> dict[str, Any] | None:
     return row(
         conn.execute(
             "SELECT * FROM academic_terms WHERE status = 'ACTIVE' AND institution_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 1",
@@ -306,12 +306,12 @@ def active_term(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUT
     )
 
 
-def active_term_id(conn: sqlite3.Connection, institution_id: str = DEFAULT_INSTITUTION_ID) -> str | None:
+def active_term_id(conn: sqlite3.Connection, institution_id: str) -> str | None:
     term = active_term(conn, institution_id)
     return term["id"] if term else None
 
 
-def resolve_term_id_for_date(conn: sqlite3.Connection, lecture_date: str, institution_id: str = DEFAULT_INSTITUTION_ID) -> str | None:
+def resolve_term_id_for_date(conn: sqlite3.Connection, lecture_date: str, institution_id: str) -> str | None:
     """Return the term containing lecture_date (YYYY-MM-DD) for the institution, preferring an ACTIVE term on overlap."""
     r = conn.execute(
         """SELECT id FROM academic_terms
@@ -328,7 +328,7 @@ def term_record_filter(
     record_alias: str = "r",
     session_alias: str = "s",
     *,
-    institution_id: str = DEFAULT_INSTITUTION_ID,
+    institution_id: str,
 ) -> tuple[str, tuple[Any, ...]]:
     """SQL predicate + params scoping attendance records to the active term when terms are configured."""
     term = active_term(conn, institution_id)
@@ -520,7 +520,7 @@ def add_announcement(
     content: str,
     category: str,
     author: str,
-    institution_id: str = DEFAULT_INSTITUTION_ID,
+    institution_id: str,
 ) -> dict:
     ann = {
         "id": new_id("ann"), "title": title, "content": content, "date": now_iso()[:10],
@@ -547,7 +547,9 @@ def log_audit(
     institution_id: str | None = None,
 ) -> str:
     user = getattr(actor, "user", None) or {}
-    inst_id = institution_id or getattr(actor, "institution_id", None) or user.get("institution_id") or DEFAULT_INSTITUTION_ID
+    inst_id = institution_id or getattr(actor, "institution_id", None) or user.get("institution_id")
+    if not inst_id:
+        raise ValueError("institution_id is required for audit logging")
     audit_id = new_id("aud")
     conn.execute(
         """INSERT INTO audit_logs

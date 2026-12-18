@@ -126,6 +126,11 @@ def update_institution(institution_id: str, body: UpdateInstitutionIn, actor: Ac
         if changes:
             sets = ", ".join(f"{k} = ?" for k in changes)
             conn.execute(f"UPDATE institutions SET {sets} WHERE id = ?", (*changes.values(), institution_id))
+            if changes.get("status") == "SUSPENDED":
+                conn.execute(
+                    "DELETE FROM auth_tokens WHERE user_id IN (SELECT id FROM users WHERE institution_id = ?)",
+                    (institution_id,),
+                )
             log_audit(conn, actor, "INSTITUTION_UPDATED", reason=f"{existing['code']}: {changes}", institution_id=institution_id)
         return row(conn.execute("SELECT * FROM institutions WHERE id = ?", (institution_id,)).fetchone())
 

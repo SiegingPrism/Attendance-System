@@ -13,6 +13,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
+from .config import settings
 from .db import ensure_default_institution, now_iso, set_setting
 from .security import hash_password
 
@@ -66,11 +67,13 @@ def seed_database(conn: sqlite3.Connection) -> None:
         ("usr-admin", "Dr. S. K. Kulkarni", "dean.academics@college.edu", "ADMIN",
          hash_password(DEMO_ADMIN_PASSWORD), created),
     )
-    conn.execute(
-        "INSERT INTO users(id, name, email, role, password_hash, created_at) VALUES (?,?,?,?,?,?)",
-        ("usr-superadmin", "Platform Super Admin", "superadmin@attendpulse.io", "SUPER_ADMIN",
-         hash_password(DEMO_SUPERADMIN_PASSWORD), created),
-    )
+    sa_password = settings.superadmin_initial_password if settings.production else (settings.superadmin_initial_password or DEMO_SUPERADMIN_PASSWORD)
+    if sa_password:
+        conn.execute(
+            "INSERT INTO users(id, name, email, role, password_hash, must_change_password, created_at) VALUES (?,?,?,?,?,?,?)",
+            ("usr-superadmin", "Platform Super Admin", settings.superadmin_email, "SUPER_ADMIN",
+             hash_password(sa_password), 1 if settings.production else 0, created),
+        )
     for d in data["departments"]:
         conn.execute("INSERT INTO departments(id, name, code) VALUES (?,?,?)", (d["id"], d["name"], d["code"]))
     for s in data["subjects"]:

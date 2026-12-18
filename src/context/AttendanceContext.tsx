@@ -452,6 +452,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const currentUser = data?.me.user ?? EMPTY_USER;
   const currentRole: UserRole = currentUser.role;
   const currentInstitution = data?.institution ?? null;
+
+  useEffect(() => {
+    const color = currentInstitution?.primary_color;
+    if (color) {
+      document.documentElement.style.setProperty('--blue-600', color);
+    } else {
+      document.documentElement.style.removeProperty('--blue-600');
+    }
+  }, [currentInstitution?.primary_color]);
   const students = useMemo(() => data?.students ?? [], [data]);
   const facultyList = useMemo(() => data?.faculty ?? [], [data]);
   const currentStudent = useMemo(

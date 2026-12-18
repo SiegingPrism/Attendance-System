@@ -49,6 +49,8 @@ class Settings:
     supabase_url: str | None = os.environ.get("SUPABASE_URL") or None
     supabase_key: str | None = os.environ.get("SUPABASE_KEY") or None
     secret: str = _load_secret()
+    superadmin_email: str = os.environ.get("SUPERADMIN_EMAIL", "superadmin@attendpulse.io")
+    superadmin_initial_password: str | None = os.environ.get("SUPERADMIN_INITIAL_PASSWORD") or None
 
     # Auth
     session_cookie: str = "ap_session"

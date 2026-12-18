@@ -436,6 +436,14 @@ def parent_summary(token: str):
         if not stu:
             raise HTTPException(404, "Student not found.")
         inst_id = stu.get("institution_id") or DEFAULT_INSTITUTION_ID
+        inst_row = row(
+            conn.execute(
+                "SELECT id, name, institution_type, status, primary_color FROM institutions WHERE id = ?",
+                (inst_id,),
+            ).fetchone()
+        )
+        if inst_row and inst_row.get("status") == "SUSPENDED":
+            raise HTTPException(403, "This institution is currently suspended.")
         threshold = get_institution_threshold(conn, inst_id)
         term_clause, term_params = term_record_filter(conn, "r", "sess", institution_id=inst_id)
         records_rows = all_rows(
@@ -475,6 +483,7 @@ def parent_summary(token: str):
         )
     return {
         "student": stu,
+        "institution": inst_row,
         "overall": {"attended": attended, "conducted": total, "percentage": pct, "threshold_pct": round(threshold * 100)},
         "subjects": list(by_sub.values()),
         "recent_records": records_rows[:15],

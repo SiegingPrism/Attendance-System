@@ -21,6 +21,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
   const {
     currentRole,
     currentUser,
+    currentInstitution,
     currentStudent,
     isAuthenticated,
     logout,
@@ -95,6 +96,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
             <div>
               <div className="brand-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 AttendPulse
+                {currentInstitution && currentRole !== 'SUPER_ADMIN' && (
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                    · {currentInstitution.name}
+                  </span>
+                )}
                 {currentRole === 'STUDENT' && (
                   <span style={{ fontSize: '0.65rem', background: '#eff6ff', color: '#2563eb', padding: '1px 6px', borderRadius: '4px', border: '1px solid #bfdbfe', fontWeight: 700 }}>
                     STUDENT

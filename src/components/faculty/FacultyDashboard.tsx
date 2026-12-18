@@ -23,6 +23,7 @@ import { Badge } from '../common/Badge';
 import { ProgressBar } from '../common/ProgressBar';
 import { CollegeClass } from '../../types';
 import { StartSessionOptions } from '../../context/AttendanceContext';
+import { getTerminology } from '../../utils/terminology';
 
 export const FacultyDashboard: React.FC = () => {
   const {
@@ -33,7 +34,9 @@ export const FacultyDashboard: React.FC = () => {
     manualUpdateAttendance, removeClass, substitutions,
     lectureOverrides, saveLectureOverride, removeLectureOverride,
     offlineRollCallCount, offlineRollCalls, syncOfflineRollCalls, dismissOfflineRollCall,
+    currentInstitution,
   } = useAttendance();
+  const terms = getTerminology(currentInstitution?.institution_type);
 
   const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
   const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
@@ -300,7 +303,7 @@ export const FacultyDashboard: React.FC = () => {
         <div className="section-head" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
           <div>
             <div className="section-title">
-              <Clock size={16} color="var(--blue-600)" /> Today&apos;s Lectures
+              <Clock size={16} color="var(--blue-600)" /> Today&apos;s {terms.lectureLabelPlural}
             </div>
             <div className="section-subtitle">
               {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })} · Scheduled classes, substitutions, and unfinished sessions in order
@@ -900,7 +903,7 @@ export const FacultyDashboard: React.FC = () => {
             <div className="section-head" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
               <div>
                 <div className="section-title">
-                  <Calendar size={16} color="var(--blue-600)" /> Conducted Lectures Ledger
+                  <Calendar size={16} color="var(--blue-600)" /> Conducted {terms.lectureLabelPlural} Ledger
                 </div>
                 <div className="section-subtitle">
                   Audit trail of past lecture sessions with 1-click retroactive roll call corrections
