@@ -44,13 +44,16 @@ const AppContent: React.FC = () => {
     return <LoginPage onNavigate={navigateTo} />;
   }
 
+  if (currentUser.must_change_password) {
+    return <ChangePasswordModal required onClose={() => undefined} />;
+  }
+
   return (
     <>
       {currentRole === 'STUDENT' && <StudentPage onNavigate={navigateTo} />}
       {currentRole === 'FACULTY' && <FacultyPage onNavigate={navigateTo} />}
       {currentRole === 'ADMIN' && <AdminPage onNavigate={navigateTo} />}
       {currentRole === 'SUPER_ADMIN' && <SuperAdminPage onNavigate={navigateTo} />}
-      {currentUser.must_change_password && <ChangePasswordModal required onClose={() => undefined} />}
     </>
   );
 };

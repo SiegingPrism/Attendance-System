@@ -457,8 +457,11 @@ def test_mandatory_password_change_enforcement(server):
     assert me.json()["user"]["must_change_password"] is True
     assert c1.post("/api/auth/logout").status_code == 200
 
-    # Log in again, change password, then verify full access is restored
+    # Log in again, verify reusing the current password is rejected, then change password
     c2 = _login_with_code("EN-MCP-98", temp_pw, "STUDENT")
+    reuse = c2.post("/api/auth/change-password", json={"current_password": temp_pw, "new_password": temp_pw})
+    assert reuse.status_code == 400
+    assert c2.get("/api/state").status_code == 403
     cp = c2.post("/api/auth/change-password", json={"current_password": temp_pw, "new_password": "NewStrongPassword!98"})
     assert cp.status_code == 200, cp.text
     assert c2.get("/api/state").status_code == 200

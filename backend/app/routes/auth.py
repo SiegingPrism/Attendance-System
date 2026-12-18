@@ -125,6 +125,8 @@ def change_password(body: ChangePasswordIn, request: Request, actor: Actor = Dep
         stored = conn.execute("SELECT password_hash FROM users WHERE id = ?", (actor.user["id"],)).fetchone()
         if not verify_password(body.current_password, stored["password_hash"]):
             raise HTTPException(400, "Current password is incorrect.")
+        if body.new_password == body.current_password or verify_password(body.new_password, stored["password_hash"]):
+            raise HTTPException(400, "New password must be different from your current password.")
         conn.execute(
             "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
             (hash_password(body.new_password), actor.user["id"]),
