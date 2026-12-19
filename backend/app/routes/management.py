@@ -315,6 +315,10 @@ def set_enrollments(student_id: str, body: EnrollmentsIn, actor: Actor = Depends
         _require_department_match(actor, stu.get("department_id"), "students")
         valid = {r[0] for r in conn.execute("SELECT id FROM classes WHERE institution_id = ?", (actor.institution_id,))}
         wanted = [c for c in dict.fromkeys(body.class_ids) if c in valid]
+        try:
+            assert_not_mixing_sample_data(conn, actor.institution_id, student_id=student_id, class_ids=wanted)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
         conn.execute("DELETE FROM enrollments WHERE student_id = ?", (student_id,))
         conn.executemany(
             "INSERT INTO enrollments(id, student_id, class_id, institution_id) VALUES (?,?,?,?)",

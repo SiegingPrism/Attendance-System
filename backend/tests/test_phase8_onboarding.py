@@ -229,6 +229,15 @@ def test_phase8_3_promotion_transfer_and_elective_block_sample_mixing(server):
     # Load sample data -> creates ONLY sample classes in Grade 8 Div A
     smp = sg.post("/api/onboarding/sample-data").json()
     sample_cls_id = smp["created"]["classes"][0]
+    sample_stu_id = smp["created"]["students"][0]
+
+    # Manual enrollment mixing is blocked in both directions and leaves existing enrollments unchanged
+    assert sg.put(f"/api/students/{stu['id']}/enrollments", json={"class_ids": [sample_cls_id]}).status_code == 400
+    assert sg.put(f"/api/students/{sample_stu_id}/enrollments", json={"class_ids": [cls7["id"]]}).status_code == 400
+    enr_check = sg.get("/api/state").json()["enrollments"]
+    assert any(e["student_id"] == stu["id"] and e["class_id"] == cls7["id"] for e in enr_check)
+    assert not any(e["student_id"] == stu["id"] and e["class_id"] == sample_cls_id for e in enr_check)
+    assert not any(e["student_id"] == sample_stu_id and e["class_id"] == cls7["id"] for e in enr_check)
 
     # 1. Promotion into Grade 8 Div A (sample-only) MUST fail with 400 and preserve Grade 7 enrollments
     promo = sg.post("/api/students/promote", json={"student_ids": [stu["id"]], "target_semester": 8, "target_division": "A"})
