@@ -1,5 +1,5 @@
 import { AttendancePolicy, Student, AttendanceRecord, CollegeClass, ExtraClassSchedule, LectureOverride, Subject } from '../types';
-import { statusCredit } from './attendanceCalc';
+import { computeRecordSummary } from './attendanceCalc';
 import { localDateString } from './date';
 import { matchesDayOfWeek, parseStartMinutes } from './scheduleUtils';
 
@@ -31,8 +31,101 @@ export function exportToCSV(filename: string, headers: string[], rows: (string |
   URL.revokeObjectURL(url);
 }
 
+function formatRecordDateLabel(record: AttendanceRecord): string {
+  const raw = record.lecture_at || record.marked_at;
+  const d = new Date(raw);
+  return isNaN(d.getTime())
+    ? raw.split('T')[0]
+    : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+}
+
 /**
- * Export a course-specific attendance matrix (students x dates) to CSV
+ * Build headers and rows for a course attendance matrix (students x sessions).
+ * Exported separately so calculation logic can be unit-tested without a DOM.
+ */
+export function buildClassMatrixData(
+  enrolledStudents: Student[],
+  classRecords: AttendanceRecord[],
+  policy?: AttendancePolicy | null,
+  minAttendanceThreshold = 0.75,
+): { headers: string[]; rows: (string | number)[][] } {
+  // Build one column per distinct session (ordered by lecture_at ?? marked_at).
+  // Multiple sessions on the same date get numbered labels ("19 Dec #2").
+  const sessionEntries = new Map<string, { sessionId: string; sortKey: string; dateLabel: string }>();
+  for (const r of classRecords) {
+    const sortKey = r.lecture_at || r.marked_at || '';
+    const existing = sessionEntries.get(r.session_id);
+    if (!existing || sortKey < existing.sortKey) {
+      sessionEntries.set(r.session_id, {
+        sessionId: r.session_id,
+        sortKey,
+        dateLabel: formatRecordDateLabel(r),
+      });
+    }
+  }
+
+  const orderedSessions = Array.from(sessionEntries.values())
+    .sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.sessionId.localeCompare(b.sessionId))
+    .slice(-30);
+
+  const labelTotals = new Map<string, number>();
+  for (const s of orderedSessions) {
+    labelTotals.set(s.dateLabel, (labelTotals.get(s.dateLabel) ?? 0) + 1);
+  }
+  const labelSeen = new Map<string, number>();
+  const columns = orderedSessions.map((s) => {
+    const totalForDate = labelTotals.get(s.dateLabel) ?? 1;
+    if (totalForDate === 1) {
+      return { sessionId: s.sessionId, label: s.dateLabel };
+    }
+    const idx = (labelSeen.get(s.dateLabel) ?? 0) + 1;
+    labelSeen.set(s.dateLabel, idx);
+    return { sessionId: s.sessionId, label: `${s.dateLabel} #${idx}` };
+  });
+
+  const headers = [
+    'Roll',
+    'Enrollment',
+    'Student Name',
+    ...columns.map((c) => c.label),
+    'Total Conducted',
+    'Present',
+    'Attendance %',
+    'Eligibility',
+  ];
+
+  const rows = enrolledStudents.map((stu) => {
+    const studentRecs = classRecords.filter((r) => r.student_id === stu.id);
+    const bySession = new Map(studentRecs.map((r) => [r.session_id, r]));
+    const summary = computeRecordSummary(studentRecs, minAttendanceThreshold, policy);
+
+    const sessionStatuses = columns.map((col) => {
+      const match = bySession.get(col.sessionId);
+      if (!match) return '—';
+      if (match.status === 'PRESENT') return 'P';
+      if (match.status === 'LATE') return 'L';
+      if (match.status === 'HALF_DAY') return 'HD';
+      if (match.status === 'EXCUSED') return 'E';
+      return 'A';
+    });
+
+    return [
+      stu.roll_number,
+      stu.enrollment_number,
+      stu.name,
+      ...sessionStatuses,
+      summary.conducted,
+      summary.attended,
+      summary.conducted === 0 ? '—' : `${summary.pct}%`,
+      summary.conducted === 0 ? 'No attendance records' : summary.isLow ? 'DEFAULTER' : 'ELIGIBLE',
+    ];
+  });
+
+  return { headers, rows };
+}
+
+/**
+ * Export a course-specific attendance matrix (students x sessions) to CSV
  */
 export function exportClassMatrixCSV(
   courseName: string,
@@ -42,67 +135,12 @@ export function exportClassMatrixCSV(
   policy?: AttendancePolicy | null,
   minAttendanceThreshold = 0.75,
 ) {
-  // Extract unique dates / session dates
-  const dates = Array.from(
-    new Set(
-      classRecords.map((r) => {
-        const d = new Date(r.marked_at);
-        return isNaN(d.getTime())
-          ? r.marked_at.split('T')[0]
-          : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-      })
-    )
-  ).slice(0, 30); // Up to 30 recent dates
-
-  // Fallback if no records exist yet
-  const dateColumns = dates.length > 0 ? dates : [new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })];
-
-  const headers = [
-    'Roll',
-    'Enrollment',
-    'Student Name',
-    ...dateColumns,
-    'Total Conducted',
-    'Present',
-    'Attendance %',
-    'Eligibility',
-  ];
-
-  const rows = enrolledStudents.map((stu) => {
-    const studentRecs = classRecords.filter((r) => r.student_id === stu.id);
-    const total = studentRecs.length || 1;
-    const presentCount = Math.round(studentRecs.reduce((sum, r) => sum + statusCredit(r.status, policy), 0) * 100) / 100;
-    const pct = studentRecs.length > 0 ? Math.round((presentCount / total) * 100) : 100;
-
-    const dateStatuses = dateColumns.map((dateStr) => {
-      const match = studentRecs.find((r) => {
-        const d = new Date(r.marked_at);
-        const formatted = isNaN(d.getTime())
-          ? r.marked_at.split('T')[0]
-          : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-        return formatted === dateStr;
-      });
-      if (!match) return '—';
-      if (match.status === 'PRESENT') return 'P';
-      if (match.status === 'LATE') return 'L';
-      if (match.status === 'HALF_DAY') return 'HD';
-      if (match.status === 'EXCUSED') return 'E';
-      return 'A';
-    });
-
-    const thresholdPct = Math.round(minAttendanceThreshold * 1000) / 10;
-    return [
-      stu.roll_number,
-      stu.enrollment_number,
-      stu.name,
-      ...dateStatuses,
-      total,
-      presentCount,
-      `${pct}%`,
-      studentRecs.length === 0 ? 'No attendance records' : pct >= thresholdPct ? 'ELIGIBLE' : 'DEFAULTER',
-    ];
-  });
-
+  const { headers, rows } = buildClassMatrixData(
+    enrolledStudents,
+    classRecords,
+    policy,
+    minAttendanceThreshold,
+  );
   exportToCSV(`${courseCode}_${courseName}_Attendance_Matrix`, headers, rows);
 }
 
