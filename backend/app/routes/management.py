@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
 from .. import face
+from ..profile_details import StudentDetails, FacultyDetails, save_details
 from ..db import DEFAULT_INSTITUTION_ID, ensure_user_memberships, use_postgres, new_id, now_iso, row, rows, set_setting, transaction
 from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles
 from ..security import generate_temp_password, hash_password
@@ -51,6 +52,7 @@ def _unique_email(conn, email: str) -> str:
 
 
 class StudentIn(BaseModel):
+    details: StudentDetails | None = None
     name: str = Field(min_length=1, max_length=120)
     roll_number: str = Field(min_length=1, max_length=20)
     enrollment_number: str | None = Field(default=None, max_length=40)
@@ -101,6 +103,7 @@ def _create_student(conn, data: StudentIn, institution_id: str) -> tuple[dict, s
         stu,
     )
     enroll_student_in_cohort(conn, stu)
+    save_details(conn, "students", student_id, institution_id, data.details)
     return stu, temp_password
 
 
@@ -185,6 +188,12 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                 ).fetchone())
             if existing:
                 _require_department_match(actor, existing.get("department_id"), "students")
+                # Never attach guardian details to a different learner via a reused roll number.
+                if item.details and (
+                    (item.enrollment_number and item.enrollment_number.strip().casefold() != existing["enrollment_number"].casefold())
+                    or (not item.enrollment_number and item.name.strip().casefold() != existing["name"].casefold())
+                ):
+                    raise HTTPException(409, "Student details do not match the existing roll number. Check the enrollment number.")
             resolved.append((item, existing))
 
         for item, existing in resolved:
@@ -195,6 +204,7 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                 )
                 if not _is_shared_account(conn, existing["user_id"]):
                     conn.execute("UPDATE users SET name = ? WHERE id = ?", (item.name.strip(), existing["user_id"]))
+                save_details(conn, "students", existing["id"], actor.institution_id, item.details, merge=True)
                 existing.update(semester=item.semester, division=item.division.strip().upper())
                 enroll_student_in_cohort(conn, existing)
                 updated += 1
@@ -331,6 +341,7 @@ def set_enrollments(student_id: str, body: EnrollmentsIn, actor: Actor = Depends
 
 
 class FacultyIn(BaseModel):
+    details: FacultyDetails | None = None
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     department_id: str
@@ -378,11 +389,13 @@ def add_faculty(body: FacultyIn, actor: Actor = Depends(current_actor)):
             "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id) VALUES (:id, :user_id, :name, :email, :department_id, :employee_id, :designation, :avatar, :institution_id)",
             fac,
         )
+        save_details(conn, "faculty", fac["id"], actor.institution_id, body.details)
         ensure_user_memberships(conn)
     return {"faculty": fac, "temp_password": temp_password}
 
 
 class BulkFacultyItem(BaseModel):
+    details: FacultyDetails | None = None
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     department_id: str = "dept-ce"
@@ -430,6 +443,7 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
                 "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id) VALUES (?,?,?,?,?,?,?,NULL,?)",
                 (fid, uid, item.name.strip(), email, item.department_id, emp, (item.designation or "").strip() or "Assistant Professor", actor.institution_id),
             )
+            save_details(conn, "faculty", fid, actor.institution_id, item.details)
             created_fac_ids.append(fid)
             created_user_ids.append(uid)
             credentials.append({"name": item.name.strip(), "login_id": emp, "email": email, "temp_password": temp_password})

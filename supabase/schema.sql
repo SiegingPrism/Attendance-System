@@ -93,6 +93,18 @@ CREATE TABLE IF NOT EXISTS face_profiles (
     descriptors TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS students_details (
+    person_id TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL,
+    details TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS faculty_details (
+    person_id TEXT PRIMARY KEY REFERENCES faculty(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL,
+    details TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS classes (
     id TEXT PRIMARY KEY,
     subject_id TEXT NOT NULL,

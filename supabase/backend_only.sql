@@ -9,6 +9,8 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.subjects,
   public.faculty,
   public.students,
+  public.students_details,
+  public.faculty_details,
   public.face_profiles,
   public.classes,
   public.enrollments,

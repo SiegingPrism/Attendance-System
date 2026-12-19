@@ -1,3 +1,4 @@
+import { readDetails, profileTemplate } from '../../utils/profileFields';
 import React, { useCallback, useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -55,7 +56,7 @@ const REQUIRED_COLS: Record<ImportEntity, string[]> = {
 };
 
 export const OnboardingWizardTab: React.FC = () => {
-  const { refresh, subjects, facultyList } = useAttendance();
+  const { refresh, departments, subjects, facultyList } = useAttendance();
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -199,7 +200,7 @@ export const OnboardingWizardTab: React.FC = () => {
     setImportFileName(file.name);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
+      const wb = XLSX.read(buf, { type: 'array', raw: true });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
       const seen = new Set<string>();
@@ -256,6 +257,7 @@ export const OnboardingWizardTab: React.FC = () => {
       if (importEntity === 'STUDENTS') {
         const res = await api<{ added: number; updated: number }>('POST', '/api/students/import', {
           students: valid.map((r) => ({
+            details: readDetails('students', r),
             name: r.name,
             roll_number: r.roll_number,
             enrollment_number: r.enrollment_number || undefined,
@@ -269,6 +271,7 @@ export const OnboardingWizardTab: React.FC = () => {
       } else if (importEntity === 'FACULTY') {
         const res = await api<{ added: number; skipped: number }>('POST', '/api/faculty/bulk', {
           faculty: valid.map((r) => ({
+            details: readDetails('faculty', r),
             name: r.name,
             email: r.email,
             employee_id: r.employee_id || undefined,
@@ -436,11 +439,15 @@ export const OnboardingWizardTab: React.FC = () => {
           <Download size={18} color="var(--blue-600)" />
           <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Excel Import Templates &amp; Bulk Upload</h3>
         </div>
+        <p style={{fontSize: '0.85rem', color: 'var(--text-muted)'}}>
+          Student and faculty templates include optional profile fields. Enter data on the first sheet.
+          See Guide for examples and Departments for your institution’s IDs.
+        </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('students_template.xlsx', ['name', 'roll_number', 'enrollment_number', 'email', 'semester', 'division', 'department_id'], ['Aarav Patel', '01', 'EN202601', 'aarav@school.edu', 3, 'A', 'dept-ce'])}>
+          <button type="button" className="btn btn-secondary" onClick={() => profileTemplate('students', departments)}>
             <Download size={14} /> Students Template
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('faculty_template.xlsx', ['name', 'email', 'employee_id', 'department_id', 'designation'], ['Prof. Anita Rao', 'anita@school.edu', 'EMP-101', 'dept-ce', 'Professor'])}>
+          <button type="button" className="btn btn-secondary" onClick={() => profileTemplate('faculty', departments)}>
             <Download size={14} /> Faculty Template
           </button>
           <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('subjects_template.xlsx', ['name', 'code', 'credits', 'semester', 'department_id'], ['Mathematics', 'MATH-101', 4, 3, 'dept-ce'])}>

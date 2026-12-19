@@ -1,3 +1,5 @@
+import { OptionalProfile } from './ProfileDetails';
+import { profileFromForm } from '../../utils/profileFields';
 import { PortraitField, type PortraitState } from './PortraitField';
 import React, { useState, useEffect } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
@@ -74,7 +76,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
     (c) => c.semester === semester && c.division === division
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
@@ -114,6 +116,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
         enrollment_number: enrollmentNumber.trim() || undefined,
         email: email.trim() || undefined,
         department_id: departmentId,
+        details: profileFromForm(e.currentTarget, 'students'),
         semester,
         division,
       });
@@ -316,6 +319,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
               </div>
             </div>
 
+            <OptionalProfile kind="students" />
           </div>
 
           {/* Modal Footer */}

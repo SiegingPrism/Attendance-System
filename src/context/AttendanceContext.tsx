@@ -86,6 +86,7 @@ interface ServerState {
 }
 
 export interface NewStudentInput {
+  details?: Record<string,string>;
   portrait?: { descriptor: number[]; consent: true };
   name: string;
   roll_number: string;
@@ -264,6 +265,7 @@ interface AttendanceContextType {
 
   // Faculty
   addFaculty: (data: {
+    details?: Record<string,string>;
     name: string;
     email: string;
     department_id: string;
@@ -942,7 +944,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // ── Faculty ───────────────────────────────────────────────────────────────
 
   const addFaculty = useCallback(
-    async (input: { name: string; email: string; department_id: string; designation?: string; employee_id?: string }) => {
+    async (input: { details?: Record<string,string>; name: string; email: string; department_id: string; designation?: string; employee_id?: string }) => {
       const res = await mutate<{ faculty: Faculty; temp_password: string }>('POST', '/api/faculty', {
         ...input,
         employee_id: input.employee_id?.trim() || null,
