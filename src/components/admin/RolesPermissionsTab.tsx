@@ -308,8 +308,8 @@ export const RolesPermissionsTab: React.FC = () => {
           <button type="submit" className="btn btn-primary" disabled={busy}>Add Member</button>
         </form>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
+        <div className="table-scroll" style={{ maxHeight: 520 }}>
+          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left', color: 'var(--text-muted)' }}>
                 <th style={{ padding: '0.5rem' }}>User</th>
@@ -322,7 +322,7 @@ export const RolesPermissionsTab: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {(data?.members ?? []).slice(0, 30).map((m) => (
+              {(data?.members ?? []).map((m) => (
                 <tr key={m.id} style={{ borderBottom: '1px solid var(--border)' }}>
                   <td style={{ padding: '0.5rem', fontWeight: 600 }}>{m.name}</td>
                   <td style={{ padding: '0.5rem' }}>{m.email}</td>

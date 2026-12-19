@@ -25,9 +25,10 @@ interface ParsedTimetableRow {
 }
 
 export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOpen, onClose }) => {
-  const { currentFaculty, subjects, classes, bulkImportClasses } = useAttendance();
+  const { currentFaculty, facultyList, subjects, classes, bulkImportClasses } = useAttendance();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [selectedFacultyId, setSelectedFacultyId] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [parsedRows, setParsedRows] = useState<ParsedTimetableRow[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -35,7 +36,9 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [importResult, setImportResult] = useState<{ count: number } | null>(null);
 
-  if (!isOpen || !currentFaculty) return null;
+  const targetFaculty = currentFaculty ?? facultyList.find((f) => f.id === selectedFacultyId) ?? facultyList[0] ?? null;
+
+  if (!isOpen || !targetFaculty) return null;
 
   const handleDownloadSample = () => {
     const csvContent =
@@ -175,7 +178,7 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
 
     const classesToImport = validRows.map((r) => ({
       subject_id: r.subject_id,
-      faculty_id: currentFaculty.id,
+      faculty_id: targetFaculty.id,
       semester: r.semester,
       division: r.division,
       room: r.room,
@@ -184,7 +187,7 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
     }));
 
     try {
-      setImportResult(await bulkImportClasses(currentFaculty.id, classesToImport, replaceExisting));
+      setImportResult(await bulkImportClasses(targetFaculty.id, classesToImport, replaceExisting));
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Import failed.');
     }
@@ -198,7 +201,7 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
       .filter(({ row }) => row.isValid)
       .map(({ row, spreadsheetRow }) => ({
         subject_id: row.subject_id,
-        faculty_id: currentFaculty.id,
+        faculty_id: targetFaculty.id,
         semester: row.semester,
         division: row.division,
         room: row.room,
@@ -206,7 +209,7 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
         schedule_time: row.schedule_time,
         spreadsheetRow,
       })),
-    replaceExisting ? classes.filter((c) => c.faculty_id !== currentFaculty.id) : classes,
+    replaceExisting ? classes.filter((c) => c.faculty_id !== targetFaculty.id) : classes,
   );
 
   return (
@@ -238,7 +241,7 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
                 Import Timetable from CSV / Excel
               </div>
               <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)' }}>
-                Upload your semester teaching schedule and lecture slots
+                Upload or replace scheduled classes and lecture slots
               </div>
             </div>
           </div>
@@ -246,6 +249,25 @@ export const ImportTimetableModal: React.FC<ImportTimetableModalProps> = ({ isOp
             <X size={18} />
           </button>
         </div>
+
+        {!currentFaculty && facultyList.length > 0 && (
+          <div style={{ marginBottom: '1rem' }}>
+            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--gray-700)', marginBottom: 4 }}>
+              Target Faculty
+            </label>
+            <select
+              className="form-input form-input-sm"
+              value={targetFaculty.id}
+              onChange={(e) => setSelectedFacultyId(e.target.value)}
+            >
+              {facultyList.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} ({f.employee_id})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Success Alert */}
         {importResult ? (

@@ -23,6 +23,7 @@ import { AddStudentModal } from './AddStudentModal';
 import { AddFacultyModal } from './AddFacultyModal';
 import { AdminClassTimetableModal } from './AdminClassTimetableModal';
 import { ManageSubjectsModal } from './ManageSubjectsModal';
+import { ImportTimetableModal } from '../faculty/ImportTimetableModal';
 import { ManageStudentEnrollmentsModal } from './ManageStudentEnrollmentsModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { RolesPermissionsTab } from './RolesPermissionsTab';
@@ -45,6 +46,7 @@ export const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
+  const [isImportTimetableOpen, setIsImportTimetableOpen] = useState(false);
   const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState<Array<{
     id: string;
@@ -715,7 +717,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            <div className="table-wrap">
+            <div className="table-scroll" style={{ maxHeight: 560 }}>
               <table className="data-table">
                 <thead>
                   <tr>
@@ -958,7 +960,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            <div className="table-wrap">
+            <div className="table-scroll" style={{ maxHeight: 560 }}>
               <table className="data-table">
                 <thead>
                   <tr>
@@ -1103,7 +1105,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            <div className="table-wrap">
+            <div className="table-scroll" style={{ maxHeight: 560 }}>
               <table className="data-table">
                 <thead>
                   <tr>
@@ -1208,6 +1210,13 @@ export const AdminDashboard: React.FC = () => {
                   style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
                 >
                   <BookOpen size={13} /> Manage Subjects ({subjects.length})
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setIsImportTimetableOpen(true)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                >
+                  <Upload size={13} /> Import / Update Schedule
                 </button>
                 <button
                   className="btn btn-primary btn-sm"
@@ -1320,7 +1329,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            <div className="table-wrap">
+            <div className="table-scroll" style={{ maxHeight: 560 }}>
               <table className="data-table">
                 <thead>
                   <tr>
@@ -1881,6 +1890,12 @@ export const AdminDashboard: React.FC = () => {
           setAdminToastMsg(msg);
           setTimeout(() => setAdminToastMsg(null), 5000);
         }}
+      />
+
+      {/* Modal: Import or Update Scheduled Classes from CSV / Excel */}
+      <ImportTimetableModal
+        isOpen={isImportTimetableOpen}
+        onClose={() => setIsImportTimetableOpen(false)}
       />
 
       {/* Modal: Manage Individual Student Class Allotments */}
