@@ -362,8 +362,10 @@ def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
             rec_cnt = conn.execute("SELECT COUNT(*) FROM records WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchone()[0]
             corr_cnt = conn.execute("SELECT COUNT(*) FROM correction_requests WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchone()[0]
             leave_cnt = conn.execute("SELECT COUNT(*) FROM leave_applications WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchone()[0]
-            if rec_cnt or corr_cnt or leave_cnt:
-                deps.append(f"Student {stu_id} has {rec_cnt} attendance record(s), {corr_cnt} correction(s), and {leave_cnt} leave(s)")
+            ext_per_s = [r[0] for r in conn.execute("SELECT class_id FROM enrollment_periods WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchall() if r[0] not in cls_set]
+            ext_sus_s = [r[0] for r in conn.execute("SELECT class_id FROM enrollment_suspensions WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchall() if r[0] not in cls_set]
+            if rec_cnt or corr_cnt or leave_cnt or ext_per_s or ext_sus_s:
+                deps.append(f"Student {stu_id} has {rec_cnt} attendance record(s), {corr_cnt} correction(s), {leave_cnt} leave(s), {len(ext_per_s)} transfer period(s), {len(ext_sus_s)} suspension(s)")
         for cls_id in cls_set:
             sess_cnt = conn.execute("SELECT COUNT(*) FROM sessions WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchone()[0]
             ext_enr = [
@@ -371,8 +373,18 @@ def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
                 for r in conn.execute("SELECT id, student_id FROM enrollments WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchall()
                 if r[0] not in enr_set and r[1] not in stu_set
             ]
-            if sess_cnt or ext_enr:
-                deps.append(f"Class {cls_id} has {sess_cnt} session(s) and {len(ext_enr)} external enrollment(s)")
+            ext_per = [
+                r[0]
+                for r in conn.execute("SELECT id, student_id FROM enrollment_periods WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchall()
+                if r[1] not in stu_set
+            ]
+            ext_sus = [
+                r[0]
+                for r in conn.execute("SELECT id, student_id FROM enrollment_suspensions WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchall()
+                if r[1] not in stu_set
+            ]
+            if sess_cnt or ext_enr or ext_per or ext_sus:
+                deps.append(f"Class {cls_id} has {sess_cnt} session(s), {len(ext_enr)} external enrollment(s), {len(ext_per)} transfer period(s), and {len(ext_sus)} suspension(s)")
         if deps:
             raise HTTPException(
                 409,

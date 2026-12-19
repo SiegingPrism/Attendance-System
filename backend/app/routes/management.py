@@ -15,7 +15,15 @@ from ..deps import Actor, current_actor, require_class_access, require_permissio
 from ..security import generate_temp_password, hash_password
 from ..config import settings
 from ..seed import seed_database, wipe
-from ..services import enroll_cohort_in_class, enroll_cohort_in_class_ids, enroll_student_in_cohort, log_audit
+from ..services import (
+    assert_not_mixing_sample_data,
+    enroll_cohort_in_class,
+    enroll_cohort_in_class_ids,
+    enroll_student_in_cohort,
+    log_audit,
+    non_sample_class_ids_for_cohort,
+    sample_entity_ids,
+)
 
 router = APIRouter(prefix="/api", tags=["management"])
 
@@ -857,15 +865,15 @@ def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_act
             if not stu:
                 continue
             _require_department_match(actor, stu.get("department_id"), "students")
+            _, sample_students = sample_entity_ids(conn, actor.institution_id)
+            if stu["id"] in sample_students:
+                raise HTTPException(400, "Training sample students cannot be promoted.")
             new_div = (body.target_division or stu["division"]).strip().upper()
-            has_classes = conn.execute(
-                "SELECT 1 FROM classes WHERE semester = ? AND UPPER(division) = ? AND institution_id = ?",
-                (body.target_semester, new_div, actor.institution_id),
-            ).fetchone()
-            if not has_classes:
+            target_classes = non_sample_class_ids_for_cohort(conn, actor.institution_id, body.target_semester, new_div)
+            if not target_classes:
                 raise HTTPException(
                     400,
-                    f"No classes exist for Semester {body.target_semester} Division {new_div}. Create target classes before promoting.",
+                    f"No regular (non-sample) classes exist for Semester {body.target_semester} Division {new_div}. Create target classes before promoting.",
                 )
             targets.append((stu, new_div))
 
@@ -913,6 +921,10 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
         _require_department_match(actor, stu.get("department_id"), "students")
         if not conn.execute("SELECT 1 FROM classes WHERE id = ? AND institution_id = ?", (body.to_class_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Destination class not found.")
+        try:
+            assert_not_mixing_sample_data(conn, actor.institution_id, student_id=student_id, class_ids=(body.from_class_id, body.to_class_id))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
         if body.end_date:
             # Temporary transfer: store both suspension and destination periods separately so multiple visits never overwrite earlier ones.
             ts = now_iso()
@@ -963,6 +975,10 @@ def enroll_student_elective(student_id: str, body: StudentElectiveIn, actor: Act
         _require_department_match(actor, stu.get("department_id"), "students")
         if not conn.execute("SELECT 1 FROM classes WHERE id = ? AND institution_id = ?", (body.class_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Elective class not found.")
+        try:
+            assert_not_mixing_sample_data(conn, actor.institution_id, student_id=student_id, class_ids=(body.class_id,))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
         conn.execute(
             """INSERT INTO enrollments(id, student_id, class_id, effective_from, effective_to, institution_id)
                VALUES (?,?,?,?,?,?)

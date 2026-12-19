@@ -194,3 +194,63 @@ def test_phase8_2_sample_reverse_isolation_attendance_protect_and_class_rollback
     cls_batch = next(b for b in admin.get("/api/onboarding/status").json()["batches"] if b["entity_type"] == "CLASSES" and not b["rolled_back_at"])
     rb_c = admin.post(f"/api/onboarding/batches/{cls_batch['id']}/rollback")
     assert rb_c.status_code == 200, rb_c.text
+
+
+def test_phase8_3_promotion_transfer_and_elective_block_sample_mixing(server):
+    admin = TestClient(app)
+    assert admin.post(
+        "/api/auth/login",
+        json={"identifier": "dean.academics@college.edu", "password": "admin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    # Load sample data (creates sample classes in Semester 3 Division A in college mode)
+    # Create a dedicated institution so Grade 8 Div A has ONLY sample classes
+    sa = TestClient(app)
+    assert sa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"},
+    ).status_code == 200
+    inst_res = sa.post(
+        "/api/super-admin/institutions",
+        json={"name": "Sample Guard School", "code": "SMPGRD", "institution_type": "SCHOOL", "admin_name": "SG Admin", "admin_email": "admin@smpgrd.edu", "admin_password": "sg-password-1"},
+    )
+    assert inst_res.status_code == 200, inst_res.text
+    sg = TestClient(app)
+    assert sg.post(
+        "/api/auth/login",
+        json={"identifier": "admin@smpgrd.edu", "password": "sg-password-1", "role": "ADMIN", "institution_code": "SMPGRD"},
+    ).status_code == 200
+
+    # Add a regular subject & class in Grade 7 Div A, and a regular student in Grade 7 Div A
+    sub = sg.post("/api/subjects", json={"name": "Real Math", "code": "RM-701", "credits": 4, "department_id": "dept-gen", "semester": 7}).json()
+    cls7 = sg.post("/api/classes", json={"subject_id": sub["id"], "faculty_id": "", "semester": 7, "division": "A", "room": "101", "schedule_time": "09:00", "day_of_week": "MON"}).json()
+    stu = sg.post("/api/students", json={"name": "Real Kid", "roll_number": "01", "enrollment_number": "SG-01", "semester": 7, "division": "A"}).json()["student"]
+
+    # Load sample data -> creates ONLY sample classes in Grade 8 Div A
+    smp = sg.post("/api/onboarding/sample-data").json()
+    sample_cls_id = smp["created"]["classes"][0]
+
+    # 1. Promotion into Grade 8 Div A (sample-only) MUST fail with 400 and preserve Grade 7 enrollments
+    promo = sg.post("/api/students/promote", json={"student_ids": [stu["id"]], "target_semester": 8, "target_division": "A"})
+    assert promo.status_code == 400
+    st_after_promo = sg.get("/api/state").json()
+    stu_now = next(s for s in st_after_promo["students"] if s["id"] == stu["id"])
+    assert stu_now["semester"] == 7
+    assert any(e["student_id"] == stu["id"] and e["class_id"] == cls7["id"] for e in st_after_promo["enrollments"])
+
+    # 2. Temporary transfer & elective into sample class MUST fail with 400
+    tr = sg.post(
+        f"/api/students/{stu['id']}/transfer",
+        json={"from_class_id": cls7["id"], "to_class_id": sample_cls_id, "effective_date": "2026-12-19", "end_date": "2026-12-25"},
+    )
+    assert tr.status_code == 400
+    el = sg.post(
+        f"/api/students/{stu['id']}/elective",
+        json={"class_id": sample_cls_id, "effective_from": "2026-12-19"},
+    )
+    assert el.status_code == 400
+    assert sg.get("/api/state").json()["enrollment_suspensions"] == []
+    assert sg.get("/api/state").json()["enrollment_periods"] == []
+
+    # Sample data rollback succeeds cleanly
+    assert sg.post(f"/api/onboarding/batches/{smp['batch_id']}/rollback").status_code == 200

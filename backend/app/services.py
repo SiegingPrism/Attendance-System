@@ -70,6 +70,31 @@ def sample_entity_ids(conn: sqlite3.Connection, institution_id: str) -> tuple[se
     return sample_classes, sample_students
 
 
+def non_sample_class_ids_for_cohort(conn: sqlite3.Connection, institution_id: str, semester: int, division: str) -> list[str]:
+    """Return IDs of genuine (non-sample) classes matching a cohort."""
+    sample_classes, _ = sample_entity_ids(conn, institution_id)
+    rows = conn.execute(
+        "SELECT id FROM classes WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?",
+        (semester, division, institution_id),
+    ).fetchall()
+    return [r[0] for r in rows if r[0] not in sample_classes]
+
+
+def assert_not_mixing_sample_data(
+    conn: sqlite3.Connection,
+    institution_id: str,
+    *,
+    student_id: str,
+    class_ids: list[str] | tuple[str, ...],
+) -> None:
+    """Raise ValueError if a student/class operation would mix training sample data with regular records."""
+    sample_classes, sample_students = sample_entity_ids(conn, institution_id)
+    stu_is_sample = student_id in sample_students
+    for cid in class_ids:
+        if cid and ((cid in sample_classes) != stu_is_sample):
+            raise ValueError("Cannot mix training sample data with regular academic records.")
+
+
 def enroll_student_in_cohort(conn: sqlite3.Connection, student: dict[str, Any]) -> int:
     """Enroll a student in every non-sample class of their semester + division within the same institution."""
     inst_id = student.get("institution_id") or DEFAULT_INSTITUTION_ID
