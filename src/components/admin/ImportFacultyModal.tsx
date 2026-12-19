@@ -1,3 +1,4 @@
+import { readDetails, profileTemplate } from '../../utils/profileFields';
 import React, { useState, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { useAttendance } from '../../context/AttendanceContext';
@@ -17,6 +18,7 @@ interface ParsedFacultyRow {
   department_id: string;
   designation?: string;
   employee_id?: string;
+  details?: Record<string, string>;
 }
 
 export const ImportFacultyModal: React.FC<ImportFacultyModalProps> = ({ isOpen, onClose, onSuccess }) => {
@@ -44,16 +46,7 @@ export const ImportFacultyModal: React.FC<ImportFacultyModalProps> = ({ isOpen, 
     onClose();
   };
 
-  const downloadTemplate = () => {
-    const csv = 'name,email,department_id,designation,employee_id\nDr. Meera Nair,meera.nair@college.edu,dept-ce,Associate Professor,EMP-120\nProf. Karan Verma,karan.verma@college.edu,dept-ce,Assistant Professor,\n';
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'faculty_import_template.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const downloadTemplate = () => profileTemplate('faculty', departments);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setParseError(null);
@@ -62,7 +55,7 @@ export const ImportFacultyModal: React.FC<ImportFacultyModalProps> = ({ isOpen, 
     setFileName(file.name);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
+      const wb = XLSX.read(buf, { type: 'array', raw: true });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
       const defaultDept = departments[0]?.id ?? 'dept-ce';
@@ -76,6 +69,7 @@ export const ImportFacultyModal: React.FC<ImportFacultyModalProps> = ({ isOpen, 
         const email = norm.email || '';
         if (!name || !email) continue;
         parsed.push({
+          details: readDetails('faculty', norm),
           name,
           email,
           department_id: norm.department_id || norm.department || defaultDept,
@@ -145,7 +139,7 @@ export const ImportFacultyModal: React.FC<ImportFacultyModalProps> = ({ isOpen, 
                   Columns: <code>name</code>, <code>email</code>, <code>department_id</code>, <code>designation</code>, <code>employee_id</code>
                 </span>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={downloadTemplate}>
-                  <Download size={13} /> Sample CSV
+                  <Download size={13} /> Excel template
                 </button>
               </div>
 

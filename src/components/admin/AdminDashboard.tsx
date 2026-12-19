@@ -1,3 +1,4 @@
+import { ProfileDetails } from './ProfileDetails';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { CollegeClass, Student } from '../../types';
@@ -993,7 +994,7 @@ export const AdminDashboard: React.FC = () => {
                           </div>
                         </td>
                         <td style={{ color: 'var(--gray-500)', fontSize: '0.8125rem' }}>{stu.email}</td>
-                        <td style={{ color: 'var(--gray-400)', fontSize: '0.8125rem' }}>{stu.enrollment_number}</td>
+                        <td style={{ color: 'var(--gray-400)', fontSize: '0.8125rem' }}>{stu.enrollment_number}{can('students.manage') && <ProfileDetails kind="students" id={stu.id} name={stu.name} />}</td>
                         <td>{departments.find((d) => d.id === stu.department_id)?.name || 'Computer Engineering'}</td>
                         <td>Sem {stu.semester}</td>
                         <td>{stu.division}</td>
@@ -1139,7 +1140,7 @@ export const AdminDashboard: React.FC = () => {
                       const facSessions = sessions.filter((sess) => sess.faculty_id === fac.id && sess.status === 'CLOSED').length;
                       return (
                         <tr key={fac.id}>
-                          <td style={{ fontWeight: 700 }}>{fac.employee_id}</td>
+                          <td style={{ fontWeight: 700 }}>{fac.employee_id}{can('faculty.manage') && <ProfileDetails kind="faculty" id={fac.id} name={fac.name} />}</td>
                           <td style={{ fontWeight: 600 }}>{fac.name}</td>
                           <td style={{ color: 'var(--gray-500)' }}>{fac.designation}</td>
                           <td style={{ color: 'var(--gray-400)' }}>{fac.email}</td>

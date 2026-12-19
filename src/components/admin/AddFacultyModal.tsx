@@ -1,3 +1,5 @@
+import { OptionalProfile } from './ProfileDetails';
+import { profileFromForm } from '../../utils/profileFields';
 import React, { useState, useEffect } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { X, UserPlus, AlertCircle } from 'lucide-react';
@@ -50,7 +52,7 @@ export const AddFacultyModal: React.FC<AddFacultyModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
@@ -87,6 +89,7 @@ export const AddFacultyModal: React.FC<AddFacultyModalProps> = ({
         employee_id: cleanEmpId,
         designation,
         department_id: departmentId,
+        details: profileFromForm(e.currentTarget, 'faculty'),
       });
 
       setName('');
@@ -237,6 +240,7 @@ export const AddFacultyModal: React.FC<AddFacultyModalProps> = ({
             </div>
           </div>
 
+          <OptionalProfile kind="faculty" />
           {/* Notice info */}
           <div style={{ padding: '0.625rem 0.75rem', background: 'var(--gray-50)', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-md)', fontSize: '0.75rem', color: 'var(--gray-600)' }}>
             A faculty login account will automatically be created. You can immediately allot classes to this professor or switch into their dashboard view from the navigation bar.
