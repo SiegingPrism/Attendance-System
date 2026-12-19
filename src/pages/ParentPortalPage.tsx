@@ -91,6 +91,19 @@ export const ParentPortalPage: React.FC<{ onBack: () => void }> = ({ onBack }) =
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Clear ?token=... from the URL after initial import so removed links do not reappear on refresh.
+  useEffect(() => {
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    if (qIdx === -1) return;
+    const params = new URLSearchParams(hash.slice(qIdx + 1));
+    if (!params.has('token')) return;
+    params.delete('token');
+    const rest = params.toString();
+    const cleaned = `${hash.slice(0, qIdx)}${rest ? `?${rest}` : ''}`;
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${cleaned}`);
+  }, []);
+
   const loadChildren = useCallback(async (tokList: string[]) => {
     if (tokList.length === 0) {
       setChildren([]);

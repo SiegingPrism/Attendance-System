@@ -159,7 +159,9 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
     require_permission(actor, "students.manage")
     added, updated = [], 0
     with transaction() as conn:
+        resolved: list[tuple[StudentIn, dict | None]] = []
         for item in body.students:
+            _require_department_match(actor, item.department_id, "students")
             existing = None
             if item.enrollment_number:
                 existing = row(conn.execute(
@@ -171,6 +173,11 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                     "SELECT * FROM students WHERE roll_number = ? AND semester = ? AND division = ? AND institution_id = ?",
                     (item.roll_number.strip(), item.semester, item.division.strip().upper(), actor.institution_id),
                 ).fetchone())
+            if existing:
+                _require_department_match(actor, existing.get("department_id"), "students")
+            resolved.append((item, existing))
+
+        for item, existing in resolved:
             if existing:
                 conn.execute(
                     "UPDATE students SET name = ?, semester = ?, division = ?, department_id = COALESCE(?, department_id) WHERE id = ?",
@@ -373,6 +380,8 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
     credentials: list[dict] = []
     with transaction() as conn:
         for item in body.faculty:
+            _require_department_match(actor, item.department_id, "faculty")
+        for item in body.faculty:
             email = str(item.email).strip()
             emp = (item.employee_id or "").strip()
             if conn.execute("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone():
@@ -501,10 +510,11 @@ def import_syllabi(body: SyllabusImport, actor: Actor = Depends(current_actor)):
             if not code or not syllabus:
                 raise HTTPException(400, f"Row {index}: subject code and syllabus are required.")
             matches = conn.execute(
-                "SELECT id FROM subjects WHERE UPPER(TRIM(code)) = UPPER(?) AND institution_id = ?", (code, actor.institution_id),
+                "SELECT id, department_id FROM subjects WHERE UPPER(TRIM(code)) = UPPER(?) AND institution_id = ?", (code, actor.institution_id),
             ).fetchall()
             if len(matches) != 1:
                 raise HTTPException(400, f"Row {index}: subject code {code} must match exactly one subject.")
+            _require_department_match(actor, matches[0]["department_id"], "subjects")
             subject_id = matches[0]["id"]
             if subject_id in seen:
                 raise HTTPException(400, f"Row {index}: duplicate syllabus for {code}.")
@@ -1077,4 +1087,27 @@ def download_backup(actor: Actor = Depends(current_actor)):
                 tables[tbl] = [{"key": "min_attendance_threshold", "value": str(thresh)}]
             else:
                 tables[tbl] = rows(conn.execute(f"SELECT * FROM {tbl} WHERE institution_id = ?", (actor.institution_id,)).fetchall())
+
+    if actor.is_admin and actor.department_id:
+        dept = actor.department_id
+        tables["departments"] = [d for d in tables["departments"] if d["id"] == dept]
+        tables["subjects"] = [s for s in tables["subjects"] if s.get("department_id") == dept]
+        sub_ids = {s["id"] for s in tables["subjects"]}
+        tables["faculty"] = [f for f in tables["faculty"] if f.get("department_id") == dept]
+        tables["students"] = [s for s in tables["students"] if s.get("department_id") == dept]
+        stu_ids = {s["id"] for s in tables["students"]}
+        tables["classes"] = [c for c in tables["classes"] if c["subject_id"] in sub_ids]
+        cls_ids = {c["id"] for c in tables["classes"]}
+        tables["enrollments"] = [e for e in tables["enrollments"] if e["student_id"] in stu_ids or e["class_id"] in cls_ids]
+        tables["enrollment_suspensions"] = [e for e in tables["enrollment_suspensions"] if e["student_id"] in stu_ids or e["class_id"] in cls_ids]
+        tables["enrollment_periods"] = [e for e in tables["enrollment_periods"] if e["student_id"] in stu_ids or e["class_id"] in cls_ids]
+        tables["sessions"] = [s for s in tables["sessions"] if s["class_id"] in cls_ids]
+        tables["records"] = [r for r in tables["records"] if r["class_id"] in cls_ids or r["student_id"] in stu_ids]
+        tables["correction_requests"] = [cr for cr in tables["correction_requests"] if cr["class_id"] in cls_ids]
+        tables["leave_applications"] = [la for la in tables["leave_applications"] if la["student_id"] in stu_ids]
+        tables["extra_classes"] = [ec for ec in tables["extra_classes"] if ec["class_id"] in cls_ids]
+        tables["substitutions"] = [sub for sub in tables["substitutions"] if sub["class_id"] in cls_ids]
+        tables["lecture_overrides"] = [lo for lo in tables["lecture_overrides"] if lo["class_id"] in cls_ids]
+        return {"exported_at": now_iso(), "department_scope": dept, "tables": tables}
+
     return {"exported_at": now_iso(), "tables": tables}

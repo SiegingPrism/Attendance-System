@@ -385,7 +385,7 @@ def test_phase7_3_hod_2fa_multichild_and_audit(server):
         json={
             "name": "CS HOD",
             "base_role": "ADMIN",
-            "permissions": ["students.view", "students.manage", "faculty.view", "classes.view", "reports.view", "audit.view"],
+            "permissions": ["students.view", "students.manage", "faculty.view", "faculty.manage", "classes.view", "reports.view", "reports.export", "audit.view"],
         },
     ).json()
     other_stu = default_admin.post(
@@ -417,6 +417,37 @@ def test_phase7_3_hod_2fa_multichild_and_audit(server):
     assert hod.post(f"/api/students/{other_stu_id}/reset-password").status_code == 403
     assert hod.post("/api/students", json={"name": "Cross Dept", "roll_number": "92", "department_id": "dept-me", "semester": 3, "division": "A"}).status_code == 403
     assert hod.post("/api/faculty", json={"name": "Cross Fac", "email": "cf@college.edu", "department_id": "dept-me"}).status_code == 403
+    # Bulk imports reject batches containing out-of-department rows with zero partial updates
+    mixed_stu = hod.post(
+        "/api/students/import",
+        json={
+            "students": [
+                {"name": "Valid CE", "roll_number": "93", "enrollment_number": "EN-CE-93", "department_id": "dept-ce", "semester": 3, "division": "A"},
+                {"name": "Bad ME", "roll_number": "94", "enrollment_number": "EN-ME-94", "department_id": "dept-me", "semester": 3, "division": "A"},
+            ]
+        },
+    )
+    assert mixed_stu.status_code == 403
+    assert all(s["enrollment_number"] != "EN-CE-93" for s in default_admin.get("/api/state").json()["students"])
+
+    mixed_fac = hod.post(
+        "/api/faculty/bulk",
+        json={
+            "faculty": [
+                {"name": "Valid Fac CE", "email": "vce@college.edu", "department_id": "dept-ce"},
+                {"name": "Bad Fac ME", "email": "bme@college.edu", "department_id": "dept-me"},
+            ]
+        },
+    )
+    assert mixed_fac.status_code == 403
+    assert all(f["email"] != "vce@college.edu" for f in default_admin.get("/api/state").json()["faculty"])
+
+    # Department-scoped backup export excludes other departments
+    hod_bkp = hod.get("/api/admin/backup")
+    assert hod_bkp.status_code == 200, hod_bkp.text
+    assert hod_bkp.json()["department_scope"] == "dept-ce"
+    assert all(s["department_id"] == "dept-ce" for s in hod_bkp.json()["tables"]["students"])
+    assert all(s["id"] != other_stu_id for s in hod_bkp.json()["tables"]["students"])
 
     # 3. Membership suspension & role audit history
     roles_overview = default_admin.get("/api/roles").json()
