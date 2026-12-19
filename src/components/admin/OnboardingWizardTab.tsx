@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  CheckCircle2, Circle, Download, Palette, Plus, Rocket, RotateCcw, Sparkles, Building2,
+  CheckCircle2, Circle, Download, Palette, Plus, Rocket, RotateCcw, Sparkles, Building2, Upload, AlertTriangle,
 } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAttendance } from '../../context/AttendanceContext';
@@ -39,12 +39,31 @@ function downloadTemplate(filename: string, headers: string[], sampleRow: Array<
   XLSX.writeFile(wb, filename);
 }
 
+type ImportEntity = 'STUDENTS' | 'FACULTY' | 'SUBJECTS' | 'TIMETABLE';
+
+interface ParsedImportRow {
+  rowNum: number;
+  raw: Record<string, string>;
+  error?: string;
+}
+
+const REQUIRED_COLS: Record<ImportEntity, string[]> = {
+  STUDENTS: ['name', 'roll_number', 'semester', 'division'],
+  FACULTY: ['name', 'email', 'department_id'],
+  SUBJECTS: ['name', 'code', 'department_id'],
+  TIMETABLE: ['subject_code', 'faculty_email', 'semester', 'division', 'day_of_week', 'schedule_time'],
+};
+
 export const OnboardingWizardTab: React.FC = () => {
-  const { refresh } = useAttendance();
+  const { refresh, subjects, facultyList } = useAttendance();
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [importEntity, setImportEntity] = useState<ImportEntity>('STUDENTS');
+  const [parsedRows, setParsedRows] = useState<ParsedImportRow[]>([]);
+  const [importFileName, setImportFileName] = useState('');
 
   const [name, setName] = useState('');
   const [instType, setInstType] = useState<InstitutionType>('COLLEGE');
@@ -173,6 +192,150 @@ export const OnboardingWizardTab: React.FC = () => {
     }
   };
 
+  const handleFileSelected = async (file: File | null) => {
+    if (!file) return;
+    setError('');
+    setNotice('');
+    setImportFileName(file.name);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      const seen = new Set<string>();
+      const required = REQUIRED_COLS[importEntity];
+      const next: ParsedImportRow[] = rawRows.map((obj, idx) => {
+        const normalized: Record<string, string> = {};
+        for (const [k, v] of Object.entries(obj)) {
+          normalized[k.trim().toLowerCase()] = String(v ?? '').trim();
+        }
+        const missing = required.filter((col) => !normalized[col]);
+        if (missing.length > 0) {
+          return { rowNum: idx + 2, raw: normalized, error: `Missing: ${missing.join(', ')}` };
+        }
+        const dupKey = importEntity === 'STUDENTS'
+          ? (normalized.enrollment_number || `${normalized.semester}-${normalized.division}-${normalized.roll_number}`).toLowerCase()
+          : importEntity === 'FACULTY'
+          ? normalized.email.toLowerCase()
+          : importEntity === 'SUBJECTS'
+          ? normalized.code.toLowerCase()
+          : `${normalized.subject_code}-${normalized.day_of_week}-${normalized.schedule_time}-${normalized.division}`.toLowerCase();
+        if (seen.has(dupKey)) {
+          return { rowNum: idx + 2, raw: normalized, error: `Duplicate row key: ${dupKey}` };
+        }
+        seen.add(dupKey);
+        return { rowNum: idx + 2, raw: normalized };
+      });
+      setParsedRows(next);
+    } catch (err) {
+      setError(errorMessage(err));
+      setParsedRows([]);
+    }
+  };
+
+  const handleDownloadErrors = () => {
+    const bad = parsedRows.filter((r) => r.error);
+    if (bad.length === 0) return;
+    const out = bad.map((r) => ({ row: r.rowNum, error: r.error, ...r.raw }));
+    const ws = XLSX.utils.json_to_sheet(out);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Errors');
+    XLSX.writeFile(wb, `${importEntity.toLowerCase()}_import_errors.xlsx`);
+  };
+
+  const handleExecuteImport = async () => {
+    const valid = parsedRows.filter((r) => !r.error).map((r) => r.raw);
+    if (valid.length === 0) {
+      setError('No valid rows to import.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      if (importEntity === 'STUDENTS') {
+        const res = await api<{ added: number; updated: number }>('POST', '/api/students/import', {
+          students: valid.map((r) => ({
+            name: r.name,
+            roll_number: r.roll_number,
+            enrollment_number: r.enrollment_number || undefined,
+            email: r.email || undefined,
+            semester: Number(r.semester) || 1,
+            division: r.division.toUpperCase(),
+            department_id: r.department_id || 'dept-ce',
+          })),
+        });
+        setNotice(`Students imported: ${res.added} added, ${res.updated} updated.`);
+      } else if (importEntity === 'FACULTY') {
+        const res = await api<{ added: number; skipped: number }>('POST', '/api/faculty/bulk', {
+          faculty: valid.map((r) => ({
+            name: r.name,
+            email: r.email,
+            employee_id: r.employee_id || undefined,
+            department_id: r.department_id || 'dept-ce',
+            designation: r.designation || 'Professor',
+          })),
+        });
+        setNotice(`Faculty imported: ${res.added} added, ${res.skipped} skipped.`);
+      } else if (importEntity === 'SUBJECTS') {
+        const res = await api<{ added: number; skipped: number }>('POST', '/api/onboarding/subjects/bulk', {
+          subjects: valid.map((r) => ({
+            name: r.name,
+            code: r.code.toUpperCase(),
+            credits: Number(r.credits) || 3,
+            semester: Number(r.semester) || 1,
+            department_id: r.department_id,
+          })),
+        });
+        setNotice(`Subjects imported: ${res.added} added, ${res.skipped} skipped.`);
+      } else {
+        const subByCode = new Map(subjects.map((s) => [s.code.trim().toUpperCase(), s.id]));
+        const facByEmail = new Map(facultyList.map((f) => [f.email.trim().toLowerCase(), f.id]));
+        const byFac = new Map<string, Array<Record<string, unknown>>>();
+        const unresolved: string[] = [];
+        for (const r of valid) {
+          const sid = subByCode.get(r.subject_code.toUpperCase());
+          const fid = facByEmail.get(r.faculty_email.toLowerCase());
+          if (!sid || !fid) {
+            unresolved.push(`${r.subject_code}/${r.faculty_email}`);
+            continue;
+          }
+          const arr = byFac.get(fid) ?? [];
+          arr.push({
+            subject_id: sid,
+            faculty_id: fid,
+            semester: Number(r.semester) || 1,
+            division: r.division.toUpperCase(),
+            room: r.room || 'Room 101',
+            schedule_time: r.schedule_time,
+            day_of_week: r.day_of_week.toUpperCase(),
+          });
+          byFac.set(fid, arr);
+        }
+        if (unresolved.length > 0) {
+          setError(`Unknown subject_code or faculty_email in: ${unresolved.slice(0, 5).join(', ')}`);
+          setBusy(false);
+          return;
+        }
+        let total = 0;
+        for (const [fid, classes] of byFac.entries()) {
+          const res = await api<{ count: number }>('POST', '/api/classes/bulk', { faculty_id: fid, classes });
+          total += res.count;
+        }
+        setNotice(`Timetable imported: ${total} classes scheduled.`);
+      }
+      setParsedRows([]);
+      setImportFileName('');
+      await Promise.all([load(), refresh()]);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const validCount = parsedRows.filter((r) => !r.error).length;
+  const errorCount = parsedRows.length - validCount;
   const score = status?.readiness_score ?? 0;
 
   return (
@@ -267,11 +430,11 @@ export const OnboardingWizardTab: React.FC = () => {
         </form>
       </div>
 
-      {/* 4. Downloadable Excel Templates */}
-      <div className="card" style={{ padding: '1.25rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+      {/* 4. Downloadable Excel Templates & Bulk Upload Workflow */}
+      <div className="card" style={{ padding: '1.25rem', display: 'grid', gap: '0.9rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Download size={18} color="var(--blue-600)" />
-          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Downloadable Excel Import Templates</h3>
+          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Excel Import Templates &amp; Bulk Upload</h3>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
           <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('students_template.xlsx', ['name', 'roll_number', 'enrollment_number', 'email', 'semester', 'division', 'department_id'], ['Aarav Patel', '01', 'EN202601', 'aarav@school.edu', 3, 'A', 'dept-ce'])}>
@@ -287,6 +450,69 @@ export const OnboardingWizardTab: React.FC = () => {
             <Download size={14} /> Timetable Template
           </button>
         </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '0.85rem' }}>
+          <select
+            className="input"
+            aria-label="Entity type to import"
+            value={importEntity}
+            onChange={(e) => { setImportEntity(e.target.value as ImportEntity); setParsedRows([]); setImportFileName(''); }}
+          >
+            <option value="STUDENTS">Import Students</option>
+            <option value="FACULTY">Import Faculty</option>
+            <option value="SUBJECTS">Import Subjects</option>
+            <option value="TIMETABLE">Import Timetable</option>
+          </select>
+          <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+            <Upload size={14} /> {importFileName || 'Choose Excel / CSV'}
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleFileSelected(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          {parsedRows.length > 0 && (
+            <>
+              <span style={{ fontSize: '0.8rem', color: '#166534', fontWeight: 600 }}>{validCount} valid</span>
+              {errorCount > 0 && (
+                <button type="button" className="btn btn-secondary" style={{ color: '#b45309', fontSize: '0.78rem' }} onClick={handleDownloadErrors}>
+                  <AlertTriangle size={13} /> Download {errorCount} Error(s)
+                </button>
+              )}
+              <button type="button" className="btn btn-primary" disabled={busy || validCount === 0} onClick={() => void handleExecuteImport()}>
+                Import {validCount} Row(s)
+              </button>
+            </>
+          )}
+        </div>
+
+        {parsedRows.length > 0 && (
+          <div style={{ overflowX: 'auto', maxHeight: 220, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left', background: '#f8fafc' }}>
+                  <th style={{ padding: '0.45rem' }}>Row</th>
+                  <th style={{ padding: '0.45rem' }}>Status</th>
+                  <th style={{ padding: '0.45rem' }}>Summary</th>
+                </tr>
+              </thead>
+              <tbody>
+                {parsedRows.slice(0, 50).map((r) => (
+                  <tr key={r.rowNum} style={{ borderBottom: '1px solid var(--border)', background: r.error ? '#fef2f2' : '#fff' }}>
+                    <td style={{ padding: '0.4rem 0.45rem' }}>{r.rowNum}</td>
+                    <td style={{ padding: '0.4rem 0.45rem', fontWeight: 600, color: r.error ? '#b91c1c' : '#166534' }}>
+                      {r.error ? r.error : 'Valid'}
+                    </td>
+                    <td style={{ padding: '0.4rem 0.45rem', color: 'var(--text-secondary)' }}>
+                      {Object.values(r.raw).filter(Boolean).slice(0, 5).join(' · ')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* 5. Training / Sample-Data Mode & Rollback */}

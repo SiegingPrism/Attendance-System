@@ -69,17 +69,25 @@ def test_phase8_onboarding_branding_sample_data_and_rollback(server):
     assert bulk.json()["added"] == 1
     assert bulk.json()["skipped"] == 1
 
-    # 4. Load sample training data and verify readiness score increases
+    # 4. Load sample training data: excluded from launch-readiness counts
     smp = admin.post("/api/onboarding/sample-data")
     assert smp.status_code == 200, smp.text
     batch_id = smp.json()["batch_id"]
+    sample_cls_ids = set(smp.json()["created"]["classes"])
+    sample_stu_ids = set(smp.json()["created"]["students"])
 
-    # Create active academic year/term -> institution becomes launch ready
+    # Create active academic year/term; training data alone must NOT make launch_ready True
     assert admin.post("/api/terms", json={"name": "AY 2026-27", "start_date": "2026-06-01", "end_date": "2027-04-30"}).status_code == 200
     st1 = admin.get("/api/onboarding/status").json()
-    assert st1["launch_ready"] is True
-    assert st1["counts"]["students"] == 3
-    assert st1["counts"]["faculty"] == 1
+    assert st1["launch_ready"] is False
+    assert st1["counts"]["students"] == 0
+    assert st1["counts"]["faculty"] == 0
+
+    # Sample students are enrolled ONLY in sample classes created by the batch
+    state_after_sample = admin.get("/api/state").json()
+    for e in state_after_sample["enrollments"]:
+        if e["student_id"] in sample_stu_ids:
+            assert e["class_id"] in sample_cls_ids
 
     # 5. Rollback sample data batch cleanly removes only sample records
     rb = admin.post(f"/api/onboarding/batches/{batch_id}/rollback")
@@ -90,3 +98,46 @@ def test_phase8_onboarding_branding_sample_data_and_rollback(server):
     assert st2["counts"]["students"] == 0
     assert st2["counts"]["faculty"] == 0
     assert st2["counts"]["departments"] == 3  # Default GEN + PRI + HS preserved
+
+
+def test_phase8_1_rollback_dependency_protection_and_sample_isolation(server):
+    admin = TestClient(app)
+    assert admin.post(
+        "/api/auth/login",
+        json={"identifier": "dean.academics@college.edu", "password": "admin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    # 1. Existing classes in inst-default must NOT receive sample student enrollments
+    existing_cls_ids = {c["id"] for c in admin.get("/api/state").json()["classes"]}
+    smp = admin.post("/api/onboarding/sample-data")
+    assert smp.status_code == 200, smp.text
+    sample_stu_ids = set(smp.json()["created"]["students"])
+    sample_cls_ids = set(smp.json()["created"]["classes"])
+    sample_batch_id = smp.json()["batch_id"]
+
+    enrs = admin.get("/api/state").json()["enrollments"]
+    for e in enrs:
+        if e["student_id"] in sample_stu_ids:
+            assert e["class_id"] not in existing_cls_ids
+            assert e["class_id"] in sample_cls_ids
+
+    assert admin.post(f"/api/onboarding/batches/{sample_batch_id}/rollback").status_code == 200
+
+    # 2. Department rollback returns 409 when a subject depends on that department
+    bulk_d = admin.post("/api/onboarding/departments/bulk", json={"departments": [{"name": "Robotics", "code": "ROB"}]})
+    assert bulk_d.status_code == 200, bulk_d.text
+    rob_id = bulk_d.json()["ids"][0]
+    batches = admin.get("/api/onboarding/status").json()["batches"]
+    dept_batch = next(b for b in batches if b["entity_type"] == "DEPARTMENTS" and not b["rolled_back_at"])
+
+    sub = admin.post("/api/onboarding/subjects/bulk", json={"subjects": [{"name": "Kinematics", "code": "ROB-101", "credits": 4, "semester": 3, "department_id": rob_id}]})
+    assert sub.status_code == 200, sub.text
+
+    blocked_rb = admin.post(f"/api/onboarding/batches/{dept_batch['id']}/rollback")
+    assert blocked_rb.status_code == 409
+    assert "depend" in blocked_rb.json()["detail"].lower()
+
+    # Rollback subject batch first, then department batch rollback succeeds
+    sub_batch = next(b for b in admin.get("/api/onboarding/status").json()["batches"] if b["entity_type"] == "SUBJECTS" and not b["rolled_back_at"])
+    assert admin.post(f"/api/onboarding/batches/{sub_batch['id']}/rollback").status_code == 200
+    assert admin.post(f"/api/onboarding/batches/{dept_batch['id']}/rollback").status_code == 200

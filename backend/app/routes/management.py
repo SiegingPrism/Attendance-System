@@ -158,6 +158,8 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     require_permission(actor, "students.manage")
     added, updated = [], 0
+    created_stu_ids: list[str] = []
+    created_user_ids: list[str] = []
     with transaction() as conn:
         resolved: list[tuple[StudentIn, dict | None]] = []
         for item in body.students:
@@ -190,8 +192,16 @@ def import_students(body: ImportIn, actor: Actor = Depends(current_actor)):
                 updated += 1
             else:
                 stu, pw = _create_student(conn, item, actor.institution_id)
+                created_stu_ids.append(stu["id"])
+                created_user_ids.append(stu["user_id"])
                 added.append({"name": stu["name"], "enrollment_number": stu["enrollment_number"],
                               "email": stu["email"], "temp_password": pw})
+        if created_stu_ids:
+            ensure_user_memberships(conn)
+            conn.execute(
+                "INSERT INTO import_batches(id, institution_id, entity_type, created_ids, summary, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
+                (new_id("imp"), actor.institution_id, "STUDENTS", json.dumps({"students": created_stu_ids, "users": created_user_ids}), f"{len(created_stu_ids)} students imported", actor.user["id"], now_iso()),
+            )
     return {"added": len(added), "updated": updated, "credentials": added}
 
 
@@ -378,6 +388,8 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
     require_permission(actor, "faculty.manage")
     added = skipped = 0
     credentials: list[dict] = []
+    created_fac_ids: list[str] = []
+    created_user_ids: list[str] = []
     with transaction() as conn:
         for item in body.faculty:
             _require_department_match(actor, item.department_id, "faculty")
@@ -406,9 +418,16 @@ def bulk_import_faculty(body: BulkFacultyIn, actor: Actor = Depends(current_acto
                 "INSERT INTO faculty(id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id) VALUES (?,?,?,?,?,?,?,NULL,?)",
                 (fid, uid, item.name.strip(), email, item.department_id, emp, (item.designation or "").strip() or "Assistant Professor", actor.institution_id),
             )
+            created_fac_ids.append(fid)
+            created_user_ids.append(uid)
             credentials.append({"name": item.name.strip(), "login_id": emp, "email": email, "temp_password": temp_password})
             added += 1
         ensure_user_memberships(conn)
+        if created_fac_ids:
+            conn.execute(
+                "INSERT INTO import_batches(id, institution_id, entity_type, created_ids, summary, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
+                (new_id("imp"), actor.institution_id, "FACULTY", json.dumps({"faculty": created_fac_ids, "users": created_user_ids}), f"{len(created_fac_ids)} faculty imported", actor.user["id"], now_iso()),
+            )
     return {"added": added, "skipped": skipped, "credentials": credentials}
 
 
@@ -654,6 +673,11 @@ def bulk_import_classes(body: BulkClassesIn, actor: Actor = Depends(current_acto
                 (faculty_id,),
             )
         created = [_insert_class(conn, {**c.model_dump(), "faculty_id": faculty_id}, actor.institution_id) for c in body.classes]
+        if created:
+            conn.execute(
+                "INSERT INTO import_batches(id, institution_id, entity_type, created_ids, summary, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
+                (new_id("imp"), actor.institution_id, "CLASSES", json.dumps({"classes": [c["id"] for c in created]}), f"{len(created)} classes imported", actor.user["id"], now_iso()),
+            )
     return {"count": len(created)}
 
 

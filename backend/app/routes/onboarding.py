@@ -53,10 +53,33 @@ def onboarding_status(actor: Actor = Depends(current_actor)):
         }
         batches = rows(
             conn.execute(
-                "SELECT id, entity_type, summary, created_at, rolled_back_at FROM import_batches WHERE institution_id = ? ORDER BY created_at DESC LIMIT 20",
+                "SELECT id, entity_type, created_ids, summary, created_at, rolled_back_at FROM import_batches WHERE institution_id = ? ORDER BY created_at DESC LIMIT 20",
                 (inst_id,),
             ).fetchall()
         )
+        # Exclude active SAMPLE_DATA batches from launch readiness counts so training data
+        # never falsely marks an empty institution as ready to launch.
+        sample_ids: dict[str, set[str]] = {"departments": set(), "subjects": set(), "faculty": set(), "students": set(), "classes": set()}
+        for b in batches:
+            if b["entity_type"] == "SAMPLE_DATA" and not b.get("rolled_back_at"):
+                try:
+                    data = json.loads(b.get("created_ids") or "{}")
+                    for k in sample_ids:
+                        sample_ids[k].update(data.get(k, []))
+                except (TypeError, ValueError):
+                    pass
+            b.pop("created_ids", None)
+
+        counts = {
+            "departments": max(0, counts["departments"] - len(sample_ids["departments"])),
+            "subjects": max(0, counts["subjects"] - len(sample_ids["subjects"])),
+            "faculty": max(0, counts["faculty"] - len(sample_ids["faculty"])),
+            "students": max(0, counts["students"] - len(sample_ids["students"])),
+            "classes": max(0, counts["classes"] - len(sample_ids["classes"])),
+            "terms": counts["terms"],
+            "events": counts["events"],
+            "syllabi": max(0, counts["syllabi"] - len(sample_ids["subjects"])),
+        }
 
     is_school = inst.get("institution_type") == "SCHOOL"
     checks = [
@@ -227,7 +250,12 @@ def load_sample_data(actor: Actor = Depends(current_actor)):
                 "INSERT INTO students(id, user_id, name, email, roll_number, enrollment_number, department_id, semester, division, avatar, institution_id) VALUES (:id, :user_id, :name, :email, :roll_number, :enrollment_number, :department_id, :semester, :division, :avatar, :institution_id)",
                 stu_row,
             )
-            enroll_student_in_cohort(conn, stu_row)
+            # Enroll sample students EXCLUSIVELY in the sample classes created by this batch.
+            for sample_cls_id in (cls1_id, cls2_id):
+                conn.execute(
+                    "INSERT INTO enrollments(id, student_id, class_id, institution_id) VALUES (?,?,?,?)",
+                    (new_id("enr"), sid, sample_cls_id, inst_id),
+                )
             stu_ids.append(sid)
             user_ids.append(suid)
 
@@ -248,6 +276,47 @@ def load_sample_data(actor: Actor = Depends(current_actor)):
     return {"batch_id": batch_id, "created": created_ids}
 
 
+class BulkSubjectItem(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    code: str = Field(min_length=1, max_length=20)
+    credits: int = Field(default=3, ge=0, le=12)
+    semester: int = Field(default=1, ge=1, le=12)
+    department_id: str = Field(min_length=1, max_length=80)
+
+
+class BulkSubjectsIn(BaseModel):
+    subjects: list[BulkSubjectItem] = Field(min_length=1, max_length=500)
+
+
+@router.post("/subjects/bulk")
+def create_subjects_bulk(body: BulkSubjectsIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "classes.manage")
+    created_ids: list[str] = []
+    skipped = 0
+    with transaction() as conn:
+        for item in body.subjects:
+            code = item.code.strip().upper()
+            if conn.execute(
+                "SELECT 1 FROM subjects WHERE institution_id = ? AND UPPER(code) = ?",
+                (actor.institution_id, code),
+            ).fetchone():
+                skipped += 1
+                continue
+            sub_id = new_id("sub")
+            conn.execute(
+                "INSERT INTO subjects(id, name, code, credits, department_id, semester, institution_id) VALUES (?,?,?,?,?,?,?)",
+                (sub_id, item.name.strip(), code, item.credits, item.department_id.strip(), item.semester, actor.institution_id),
+            )
+            created_ids.append(sub_id)
+        if created_ids:
+            conn.execute(
+                "INSERT INTO import_batches(id, institution_id, entity_type, created_ids, summary, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
+                (new_id("imp"), actor.institution_id, "SUBJECTS", json.dumps({"subjects": created_ids}), f"{len(created_ids)} subjects imported", actor.user["id"], now_iso()),
+            )
+    return {"added": len(created_ids), "skipped": skipped, "ids": created_ids}
+
+
 @router.post("/batches/{batch_id}/rollback")
 def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
     """Rollback a previous onboarding/sample/import batch strictly inside the current institution."""
@@ -266,15 +335,48 @@ def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
         if batch.get("rolled_back_at"):
             raise HTTPException(409, "This batch has already been rolled back.")
         payload = json.loads(batch.get("created_ids") or "{}")
-        for cls_id in payload.get("classes", []):
+        dept_set = set(payload.get("departments", []))
+        sub_set = set(payload.get("subjects", []))
+        fac_set = set(payload.get("faculty", []))
+        stu_set = set(payload.get("students", []))
+        cls_set = set(payload.get("classes", []))
+
+        # Check for dependent records outside this batch before deleting anything.
+        deps: list[str] = []
+        for dept_id in dept_set:
+            ext_subs = [r[0] for r in conn.execute("SELECT id FROM subjects WHERE department_id = ? AND institution_id = ?", (dept_id, inst_id)).fetchall() if r[0] not in sub_set]
+            ext_stus = [r[0] for r in conn.execute("SELECT id FROM students WHERE department_id = ? AND institution_id = ?", (dept_id, inst_id)).fetchall() if r[0] not in stu_set]
+            ext_facs = [r[0] for r in conn.execute("SELECT id FROM faculty WHERE department_id = ? AND institution_id = ?", (dept_id, inst_id)).fetchall() if r[0] not in fac_set]
+            if ext_subs or ext_stus or ext_facs:
+                deps.append(f"Department {dept_id} has dependent records ({len(ext_subs)} subjects, {len(ext_stus)} students, {len(ext_facs)} faculty)")
+        for sub_id in sub_set:
+            ext_cls = [r[0] for r in conn.execute("SELECT id FROM classes WHERE subject_id = ? AND institution_id = ?", (sub_id, inst_id)).fetchall() if r[0] not in cls_set]
+            if ext_cls:
+                deps.append(f"Subject {sub_id} is used by {len(ext_cls)} class(es)")
+        for fac_id in fac_set:
+            ext_cls = [r[0] for r in conn.execute("SELECT id FROM classes WHERE faculty_id = ? AND institution_id = ?", (fac_id, inst_id)).fetchall() if r[0] not in cls_set]
+            if ext_cls:
+                deps.append(f"Faculty {fac_id} is assigned to {len(ext_cls)} class(es)")
+        for cls_id in cls_set:
+            sess_cnt = conn.execute("SELECT COUNT(*) FROM sessions WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchone()[0]
+            ext_enr = [r[0] for r in conn.execute("SELECT student_id FROM enrollments WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchall() if r[0] not in stu_set]
+            if sess_cnt or ext_enr:
+                deps.append(f"Class {cls_id} has {sess_cnt} session(s) and {len(ext_enr)} external enrollment(s)")
+        if deps:
+            raise HTTPException(
+                409,
+                f"Cannot roll back this batch because other records depend on it: {'; '.join(deps)}.",
+            )
+
+        for cls_id in cls_set:
             conn.execute("DELETE FROM classes WHERE id = ? AND institution_id = ?", (cls_id, inst_id))
-        for stu_id in payload.get("students", []):
+        for stu_id in stu_set:
             conn.execute("DELETE FROM students WHERE id = ? AND institution_id = ?", (stu_id, inst_id))
-        for fac_id in payload.get("faculty", []):
+        for fac_id in fac_set:
             conn.execute("DELETE FROM faculty WHERE id = ? AND institution_id = ?", (fac_id, inst_id))
-        for sub_id in payload.get("subjects", []):
+        for sub_id in sub_set:
             conn.execute("DELETE FROM subjects WHERE id = ? AND institution_id = ?", (sub_id, inst_id))
-        for dept_id in payload.get("departments", []):
+        for dept_id in dept_set:
             conn.execute("DELETE FROM departments WHERE id = ? AND institution_id = ?", (dept_id, inst_id))
         for uid in payload.get("users", []):
             conn.execute("DELETE FROM institution_memberships WHERE user_id = ? AND institution_id = ?", (uid, inst_id))
