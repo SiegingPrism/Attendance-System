@@ -141,3 +141,56 @@ def test_phase8_1_rollback_dependency_protection_and_sample_isolation(server):
     sub_batch = next(b for b in admin.get("/api/onboarding/status").json()["batches"] if b["entity_type"] == "SUBJECTS" and not b["rolled_back_at"])
     assert admin.post(f"/api/onboarding/batches/{sub_batch['id']}/rollback").status_code == 200
     assert admin.post(f"/api/onboarding/batches/{dept_batch['id']}/rollback").status_code == 200
+
+
+def test_phase8_2_sample_reverse_isolation_attendance_protect_and_class_rollback(server):
+    admin = TestClient(app)
+    assert admin.post(
+        "/api/auth/login",
+        json={"identifier": "dean.academics@college.edu", "password": "admin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    # 1. Load sample data, then import a real student in Sem 3 Div A
+    smp = admin.post("/api/onboarding/sample-data")
+    assert smp.status_code == 200, smp.text
+    sample_batch_id = smp.json()["batch_id"]
+    sample_cls_ids = set(smp.json()["created"]["classes"])
+
+    imp_s = admin.post(
+        "/api/students/import",
+        json={"students": [{"name": "Real Student 82", "roll_number": "82", "enrollment_number": "EN-REAL-82", "semester": 3, "division": "A"}]},
+    )
+    assert imp_s.status_code == 200, imp_s.text
+    st = admin.get("/api/state").json()
+    real_stu = next(s for s in st["students"] if s["enrollment_number"] == "EN-REAL-82")
+    real_enr_classes = {e["class_id"] for e in st["enrollments"] if e["student_id"] == real_stu["id"]}
+    assert not (real_enr_classes & sample_cls_ids)
+    # Sample data rollback still succeeds with 200 because real student was never enrolled in sample classes
+    assert admin.post(f"/api/onboarding/batches/{sample_batch_id}/rollback").status_code == 200
+
+    # 2. Recording attendance blocks student import rollback with 409 (preserves history)
+    stu_batch = next(b for b in admin.get("/api/onboarding/status").json()["batches"] if b["entity_type"] == "STUDENTS" and not b["rolled_back_at"])
+    target_cls_id = next(iter(real_enr_classes))
+    rc = admin.post(
+        "/api/roll-call",
+        json={"class_id": target_cls_id, "date": "2026-12-19", "topic": "Safety Check", "roster": [{"student_id": real_stu["id"], "status": "PRESENT"}]},
+    )
+    assert rc.status_code == 200, rc.text
+    assert admin.post(f"/api/onboarding/batches/{stu_batch['id']}/rollback").status_code == 409
+    assert any(r["student_id"] == real_stu["id"] for r in admin.get("/api/state").json()["records"])
+
+    # 3. Timetable import into an existing cohort can be immediately rolled back (auto-enrollments tracked)
+    st_now = admin.get("/api/state").json()
+    sub_id = st_now["subjects"][0]["id"]
+    fac_id = st_now["faculty"][0]["id"]
+    imp_c = admin.post(
+        "/api/classes/bulk",
+        json={
+            "faculty_id": fac_id,
+            "classes": [{"subject_id": sub_id, "faculty_id": fac_id, "semester": 3, "division": "A", "room": "R999", "schedule_time": "05:00 PM - 06:00 PM", "day_of_week": "FRI"}],
+        },
+    )
+    assert imp_c.status_code == 200, imp_c.text
+    cls_batch = next(b for b in admin.get("/api/onboarding/status").json()["batches"] if b["entity_type"] == "CLASSES" and not b["rolled_back_at"])
+    rb_c = admin.post(f"/api/onboarding/batches/{cls_batch['id']}/rollback")
+    assert rb_c.status_code == 200, rb_c.text

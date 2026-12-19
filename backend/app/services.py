@@ -53,27 +53,74 @@ def bools(items: list[dict[str, Any]], *keys: str) -> list[dict[str, Any]]:
 # ── Enrollment ───────────────────────────────────────────────────────────────
 
 
+def sample_entity_ids(conn: sqlite3.Connection, institution_id: str) -> tuple[set[str], set[str]]:
+    """Return (sample_class_ids, sample_student_ids) belonging to active SAMPLE_DATA batches."""
+    sample_classes: set[str] = set()
+    sample_students: set[str] = set()
+    for r in conn.execute(
+        "SELECT created_ids FROM import_batches WHERE institution_id = ? AND entity_type = 'SAMPLE_DATA' AND rolled_back_at IS NULL",
+        (institution_id,),
+    ).fetchall():
+        try:
+            data = json.loads(r[0] or "{}")
+            sample_classes.update(data.get("classes", []))
+            sample_students.update(data.get("students", []))
+        except (TypeError, ValueError):
+            pass
+    return sample_classes, sample_students
+
+
 def enroll_student_in_cohort(conn: sqlite3.Connection, student: dict[str, Any]) -> int:
-    """Enroll a student in every class of their semester + division within the same institution."""
+    """Enroll a student in every non-sample class of their semester + division within the same institution."""
     inst_id = student.get("institution_id") or DEFAULT_INSTITUTION_ID
-    cur = conn.execute(
-        """INSERT OR IGNORE INTO enrollments(id, student_id, class_id, institution_id)
-           SELECT 'enr-' || ? || '-' || id, ?, id, ? FROM classes
-           WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?""",
-        (student["id"], student["id"], inst_id, student["semester"], student["division"], inst_id),
-    )
-    return cur.rowcount
+    sample_classes, sample_students = sample_entity_ids(conn, inst_id)
+    if student["id"] in sample_students:
+        return 0
+    rows = conn.execute(
+        "SELECT id FROM classes WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?",
+        (student["semester"], student["division"], inst_id),
+    ).fetchall()
+    added = 0
+    for r in rows:
+        cid = r[0]
+        if cid in sample_classes:
+            continue
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO enrollments(id, student_id, class_id, institution_id) VALUES (?,?,?,?)",
+            (f"enr-{student['id']}-{cid}", student["id"], cid, inst_id),
+        )
+        added += cur.rowcount
+    return added
 
 
 def enroll_cohort_in_class(conn: sqlite3.Connection, cls: dict[str, Any]) -> int:
+    """Enroll every non-sample student of the class's semester + division."""
+    return len(enroll_cohort_in_class_ids(conn, cls))
+
+
+def enroll_cohort_in_class_ids(conn: sqlite3.Connection, cls: dict[str, Any]) -> list[str]:
+    """Enroll every non-sample student of the class's semester + division; return newly created enrollment IDs."""
     inst_id = cls.get("institution_id") or DEFAULT_INSTITUTION_ID
-    cur = conn.execute(
-        """INSERT OR IGNORE INTO enrollments(id, student_id, class_id, institution_id)
-           SELECT 'enr-' || id || '-' || ?, id, ?, ? FROM students
-           WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?""",
-        (cls["id"], cls["id"], inst_id, cls["semester"], cls["division"], inst_id),
-    )
-    return cur.rowcount
+    sample_classes, sample_students = sample_entity_ids(conn, inst_id)
+    if cls["id"] in sample_classes:
+        return []
+    rows = conn.execute(
+        "SELECT id FROM students WHERE semester = ? AND UPPER(division) = UPPER(?) AND institution_id = ?",
+        (cls["semester"], cls["division"], inst_id),
+    ).fetchall()
+    created_ids: list[str] = []
+    for r in rows:
+        sid = r[0]
+        if sid in sample_students:
+            continue
+        eid = f"enr-{sid}-{cls['id']}"
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO enrollments(id, student_id, class_id, institution_id) VALUES (?,?,?,?)",
+            (eid, sid, cls["id"], inst_id),
+        )
+        if cur.rowcount:
+            created_ids.append(eid)
+    return created_ids
 
 
 def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str, *, on_date: str | None = None) -> bool:

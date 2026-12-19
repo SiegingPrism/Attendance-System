@@ -340,6 +340,7 @@ def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
         fac_set = set(payload.get("faculty", []))
         stu_set = set(payload.get("students", []))
         cls_set = set(payload.get("classes", []))
+        enr_set = set(payload.get("enrollments", []))
 
         # Check for dependent records outside this batch before deleting anything.
         deps: list[str] = []
@@ -357,9 +358,19 @@ def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
             ext_cls = [r[0] for r in conn.execute("SELECT id FROM classes WHERE faculty_id = ? AND institution_id = ?", (fac_id, inst_id)).fetchall() if r[0] not in cls_set]
             if ext_cls:
                 deps.append(f"Faculty {fac_id} is assigned to {len(ext_cls)} class(es)")
+        for stu_id in stu_set:
+            rec_cnt = conn.execute("SELECT COUNT(*) FROM records WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchone()[0]
+            corr_cnt = conn.execute("SELECT COUNT(*) FROM correction_requests WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchone()[0]
+            leave_cnt = conn.execute("SELECT COUNT(*) FROM leave_applications WHERE student_id = ? AND institution_id = ?", (stu_id, inst_id)).fetchone()[0]
+            if rec_cnt or corr_cnt or leave_cnt:
+                deps.append(f"Student {stu_id} has {rec_cnt} attendance record(s), {corr_cnt} correction(s), and {leave_cnt} leave(s)")
         for cls_id in cls_set:
             sess_cnt = conn.execute("SELECT COUNT(*) FROM sessions WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchone()[0]
-            ext_enr = [r[0] for r in conn.execute("SELECT student_id FROM enrollments WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchall() if r[0] not in stu_set]
+            ext_enr = [
+                r[0]
+                for r in conn.execute("SELECT id, student_id FROM enrollments WHERE class_id = ? AND institution_id = ?", (cls_id, inst_id)).fetchall()
+                if r[0] not in enr_set and r[1] not in stu_set
+            ]
             if sess_cnt or ext_enr:
                 deps.append(f"Class {cls_id} has {sess_cnt} session(s) and {len(ext_enr)} external enrollment(s)")
         if deps:
@@ -368,6 +379,8 @@ def rollback_batch(batch_id: str, actor: Actor = Depends(current_actor)):
                 f"Cannot roll back this batch because other records depend on it: {'; '.join(deps)}.",
             )
 
+        for eid in enr_set:
+            conn.execute("DELETE FROM enrollments WHERE id = ? AND institution_id = ?", (eid, inst_id))
         for cls_id in cls_set:
             conn.execute("DELETE FROM classes WHERE id = ? AND institution_id = ?", (cls_id, inst_id))
         for stu_id in stu_set:

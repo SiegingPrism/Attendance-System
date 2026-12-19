@@ -15,7 +15,7 @@ from ..deps import Actor, current_actor, require_class_access, require_permissio
 from ..security import generate_temp_password, hash_password
 from ..config import settings
 from ..seed import seed_database, wipe
-from ..services import enroll_cohort_in_class, enroll_student_in_cohort, log_audit
+from ..services import enroll_cohort_in_class, enroll_cohort_in_class_ids, enroll_student_in_cohort, log_audit
 
 router = APIRouter(prefix="/api", tags=["management"])
 
@@ -592,7 +592,7 @@ class ClassPatch(BaseModel):
     day_of_week: str | None = Field(default=None, max_length=20)
 
 
-def _insert_class(conn, data: dict, institution_id: str) -> dict:
+def _insert_class(conn, data: dict, institution_id: str, created_enr_ids: list[str] | None = None) -> dict:
     data = {**data, "id": new_id("cls"), "division": data["division"].strip().upper(), "institution_id": institution_id}
     if not conn.execute("SELECT 1 FROM subjects WHERE id = ? AND institution_id = ?", (data["subject_id"], institution_id)).fetchone():
         raise HTTPException(400, "Unknown subject.")
@@ -602,7 +602,9 @@ def _insert_class(conn, data: dict, institution_id: str) -> dict:
            :schedule_time, :day_of_week, :institution_id)""",
         data,
     )
-    enroll_cohort_in_class(conn, data)
+    enr_ids = enroll_cohort_in_class_ids(conn, data)
+    if created_enr_ids is not None:
+        created_enr_ids.extend(enr_ids)
     return data
 
 
@@ -672,11 +674,20 @@ def bulk_import_classes(body: BulkClassesIn, actor: Actor = Depends(current_acto
                 "DELETE FROM classes WHERE faculty_id = ? AND id NOT IN (SELECT DISTINCT class_id FROM sessions)",
                 (faculty_id,),
             )
-        created = [_insert_class(conn, {**c.model_dump(), "faculty_id": faculty_id}, actor.institution_id) for c in body.classes]
+        created_enr_ids: list[str] = []
+        created = [_insert_class(conn, {**c.model_dump(), "faculty_id": faculty_id}, actor.institution_id, created_enr_ids) for c in body.classes]
         if created:
             conn.execute(
                 "INSERT INTO import_batches(id, institution_id, entity_type, created_ids, summary, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
-                (new_id("imp"), actor.institution_id, "CLASSES", json.dumps({"classes": [c["id"] for c in created]}), f"{len(created)} classes imported", actor.user["id"], now_iso()),
+                (
+                    new_id("imp"),
+                    actor.institution_id,
+                    "CLASSES",
+                    json.dumps({"classes": [c["id"] for c in created], "enrollments": created_enr_ids}),
+                    f"{len(created)} classes imported",
+                    actor.user["id"],
+                    now_iso(),
+                ),
             )
     return {"count": len(created)}
 
