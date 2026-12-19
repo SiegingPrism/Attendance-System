@@ -417,6 +417,18 @@ CREATE TABLE IF NOT EXISTS attendance_policies (
     excused_counts_as_present INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS cohort_assignments (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    department_id TEXT,
+    semester INTEGER NOT NULL,
+    division TEXT NOT NULL,
+    faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+    assignment_role TEXT NOT NULL CHECK (assignment_role IN ('CLASS_TEACHER','ACADEMIC_COORDINATOR')),
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, semester, division, assignment_role)
+);
 """
 
 

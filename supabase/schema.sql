@@ -450,3 +450,15 @@ CREATE TABLE IF NOT EXISTS attendance_policies (
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS session_type TEXT NOT NULL DEFAULT 'LECTURE';
 ALTER TABLE records DROP CONSTRAINT IF EXISTS records_status_check;
 ALTER TABLE records ADD CONSTRAINT records_status_check CHECK (status IN ('PRESENT', 'ABSENT', 'LATE', 'EXCUSED', 'HALF_DAY'));
+
+CREATE TABLE IF NOT EXISTS cohort_assignments (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    department_id TEXT,
+    semester INTEGER NOT NULL,
+    division TEXT NOT NULL,
+    faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+    assignment_role TEXT NOT NULL CHECK (assignment_role IN ('CLASS_TEACHER', 'ACADEMIC_COORDINATOR')),
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, semester, division, assignment_role)
+);

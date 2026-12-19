@@ -30,6 +30,7 @@ import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { RolesPermissionsTab } from './RolesPermissionsTab';
 import { OnboardingWizardTab } from './OnboardingWizardTab';
 import { AttendancePolicyCard } from './AttendancePolicyCard';
+import { CohortAssignmentsCard } from './CohortAssignmentsCard';
 import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
@@ -1185,6 +1186,8 @@ export const AdminDashboard: React.FC = () => {
                 </tbody>
               </table>
             </div>
+
+            <CohortAssignmentsCard />
           </div>
         )}
 
