@@ -17,6 +17,7 @@ import { SubstituteModal } from './SubstituteModal';
 import { ReviewSessionModal } from './ReviewSessionModal';
 import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { SessionRecordsModal } from './SessionRecordsModal';
+import { FacultyCohortOversightCard } from '../admin/FacultyCohortOversightCard';
 import { exportClassMatrixCSV } from '../../utils/exportUtils';
 import { buildFacultyTodayItems } from '../../utils/scheduleUtils';
 import { statusCredit } from '../../utils/attendanceCalc';
@@ -302,6 +303,8 @@ export const FacultyDashboard: React.FC = () => {
           </div>
         ))}
       </div>
+
+      <FacultyCohortOversightCard />
 
       {/* ══════════════════════════════════════════════
           TODAY'S LECTURES

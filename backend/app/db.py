@@ -422,12 +422,16 @@ CREATE TABLE IF NOT EXISTS cohort_assignments (
     id TEXT PRIMARY KEY,
     institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
     department_id TEXT,
+    term_id TEXT,
     semester INTEGER NOT NULL,
     division TEXT NOT NULL,
     faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
     assignment_role TEXT NOT NULL CHECK (assignment_role IN ('CLASS_TEACHER','ACADEMIC_COORDINATOR')),
-    created_at TEXT NOT NULL,
-    UNIQUE (institution_id, semester, division, assignment_role)
+    effective_from TEXT,
+    effective_to TEXT,
+    ended_at TEXT,
+    replaced_by_id TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -648,6 +652,13 @@ _ADDED_COLUMNS = {
     "academic_terms": {**_INST_COL},
     "cancelled_lectures": {**_INST_COL},
     "lecture_overrides": {**_INST_COL},
+    "cohort_assignments": {
+        "term_id": "TEXT",
+        "effective_from": "TEXT",
+        "effective_to": "TEXT",
+        "ended_at": "TEXT",
+        "replaced_by_id": "TEXT",
+    },
 }
 
 _INST_INDEXES = (
@@ -693,12 +704,14 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
     students_sql = _table_sql(conn, "students")
 
     records_sql = _table_sql(conn, "records")
+    cohort_sql = _table_sql(conn, "cohort_assignments")
 
     rebuild_users = bool(users_sql) and ("SUPER_ADMIN" not in users_sql or "UNIQUE (institution_id, email)" not in users_sql)
     rebuild_faculty = bool(faculty_sql) and ("UNIQUE (institution_id, employee_id)" not in faculty_sql or "UNIQUE (institution_id, user_id)" not in faculty_sql)
     rebuild_students = bool(students_sql) and ("UNIQUE (institution_id, enrollment_number)" not in students_sql or "UNIQUE (institution_id, user_id)" not in students_sql)
     rebuild_records = bool(records_sql) and ("HALF_DAY" not in records_sql)
-    if not (rebuild_users or rebuild_faculty or rebuild_students or rebuild_records):
+    rebuild_cohorts = bool(cohort_sql) and ("UNIQUE (institution_id, semester, division, assignment_role)" in cohort_sql)
+    if not (rebuild_users or rebuild_faculty or rebuild_students or rebuild_records or rebuild_cohorts):
         return
 
     conn.execute("PRAGMA foreign_keys = OFF")
@@ -819,6 +832,34 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE _new_records RENAME TO records")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_records_student ON records(student_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_records_class ON records(class_id)")
+
+        if rebuild_cohorts:
+            conn.execute("DROP TABLE IF EXISTS _new_cohort_assignments")
+            conn.execute("""
+                CREATE TABLE _new_cohort_assignments (
+                    id TEXT PRIMARY KEY,
+                    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+                    department_id TEXT,
+                    term_id TEXT,
+                    semester INTEGER NOT NULL,
+                    division TEXT NOT NULL,
+                    faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+                    assignment_role TEXT NOT NULL CHECK (assignment_role IN ('CLASS_TEACHER','ACADEMIC_COORDINATOR')),
+                    effective_from TEXT,
+                    effective_to TEXT,
+                    ended_at TEXT,
+                    replaced_by_id TEXT,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                INSERT INTO _new_cohort_assignments
+                    (id, institution_id, department_id, term_id, semester, division, faculty_id, assignment_role, effective_from, effective_to, ended_at, replaced_by_id, created_at)
+                SELECT id, institution_id, department_id, NULL, semester, division, faculty_id, assignment_role, NULL, NULL, NULL, NULL, created_at
+                FROM cohort_assignments
+            """)
+            conn.execute("DROP TABLE cohort_assignments")
+            conn.execute("ALTER TABLE _new_cohort_assignments RENAME TO cohort_assignments")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

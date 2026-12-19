@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { UserCheck, Trash2 } from 'lucide-react';
+import { UserCheck, Trash2, History } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAttendance } from '../../context/AttendanceContext';
 import { getTerminology } from '../../utils/terminology';
@@ -10,10 +10,17 @@ interface CohortAssignment {
   id: string;
   institution_id: string;
   department_id: string | null;
+  term_id: string | null;
+  term_name: string | null;
   semester: number;
   division: string;
   faculty_id: string;
   assignment_role: AssignmentRole;
+  effective_from: string | null;
+  effective_to: string | null;
+  ended_at: string | null;
+  replaced_by_id: string | null;
+  is_active?: boolean;
   created_at: string;
   faculty_name: string;
   faculty_employee_id: string;
@@ -22,28 +29,33 @@ interface CohortAssignment {
 }
 
 export const CohortAssignmentsCard: React.FC = () => {
-  const { facultyList, departments, currentInstitution, permissions } = useAttendance();
+  const { facultyList, departments, academicTerms, currentInstitution, permissions } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
   const canManage = permissions.length === 0 || permissions.includes('faculty.manage');
 
   const [assignments, setAssignments] = useState<CohortAssignment[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [semester, setSemester] = useState<number>(currentInstitution?.institution_type === 'SCHOOL' ? 8 : 3);
   const [division, setDivision] = useState<string>('A');
   const [role, setRole] = useState<AssignmentRole>('CLASS_TEACHER');
   const [facultyId, setFacultyId] = useState<string>('');
   const [departmentId, setDepartmentId] = useState<string>('');
+  const [termId, setTermId] = useState<string>('');
+  const [effectiveFrom, setEffectiveFrom] = useState<string>('');
+  const [effectiveTo, setEffectiveTo] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await api<{ assignments: CohortAssignment[] }>('GET', '/api/cohort-assignments');
+      const qs = showHistory ? '?include_history=true' : '';
+      const res = await api<{ assignments: CohortAssignment[] }>('GET', `/api/cohort-assignments${qs}`);
       setAssignments(res.assignments);
     } catch (err) {
       setError(errorMessage(err));
     }
-  }, []);
+  }, [showHistory]);
 
   useEffect(() => {
     void load();
@@ -70,6 +82,9 @@ export const CohortAssignmentsCard: React.FC = () => {
         faculty_id: targetFacId,
         assignment_role: role,
         department_id: departmentId || null,
+        term_id: termId || null,
+        effective_from: effectiveFrom || null,
+        effective_to: effectiveTo || null,
       });
       await load();
       setSuccess('Assignment saved.');
@@ -96,22 +111,32 @@ export const CohortAssignmentsCard: React.FC = () => {
 
   return (
     <div className="card" style={{ marginTop: '1.25rem', padding: '1rem 1.25rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-        <UserCheck size={17} color="var(--blue-600)" />
-        <div>
-          <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--gray-900)' }}>
-            {roleLabel('CLASS_TEACHER')} &amp; Academic Coordinator Assignments
-          </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)' }}>
-            Assign one responsible staff member per {terms.cohortUnit.toLowerCase()} &amp; {terms.groupUnit.toLowerCase()}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <UserCheck size={17} color="var(--blue-600)" />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--gray-900)' }}>
+              {roleLabel('CLASS_TEACHER')} &amp; Academic Coordinator Assignments
+            </div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)' }}>
+              Department &amp; term-scoped assignments with effective dates and replacement history
+            </div>
           </div>
         </div>
+        <button
+          type="button"
+          className={`btn btn-sm ${showHistory ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setShowHistory((v) => !v)}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+        >
+          <History size={13} /> {showHistory ? 'Showing History' : 'Show History'}
+        </button>
       </div>
 
       {canManage && facultyList.length > 0 && (
         <form
           onSubmit={(e) => void handleAssign(e)}
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.5rem', marginBottom: '0.875rem' }}
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.5rem', marginBottom: '0.875rem' }}
         >
           <select
             className="form-input form-input-sm"
@@ -154,6 +179,32 @@ export const CohortAssignmentsCard: React.FC = () => {
           </select>
           <select
             className="form-input form-input-sm"
+            value={termId}
+            onChange={(e) => setTermId(e.target.value)}
+          >
+            <option value="">All terms</option>
+            {academicTerms.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            className="form-input form-input-sm"
+            value={effectiveFrom}
+            onChange={(e) => setEffectiveFrom(e.target.value)}
+            title="Effective from date"
+          />
+          <input
+            type="date"
+            className="form-input form-input-sm"
+            value={effectiveTo}
+            onChange={(e) => setEffectiveTo(e.target.value)}
+            title="Effective to date (auto-expires after this date)"
+          />
+          <select
+            className="form-input form-input-sm"
             value={facultyId || facultyList[0]?.id || ''}
             onChange={(e) => setFacultyId(e.target.value)}
           >
@@ -180,27 +231,29 @@ export const CohortAssignmentsCard: React.FC = () => {
         </div>
       )}
 
-      <div className="table-scroll" style={{ maxHeight: 360 }}>
+      <div className="table-scroll" style={{ maxHeight: 380 }}>
         <table className="data-table">
           <thead>
             <tr>
               <th>Role</th>
               <th>{terms.cohortUnit} / {terms.groupUnit}</th>
-              <th>Department</th>
+              <th>Department / Term</th>
+              <th>Effective Window</th>
               <th>Assigned Staff</th>
+              <th>Status</th>
               {canManage && <th style={{ textAlign: 'right' }}>Actions</th>}
             </tr>
           </thead>
           <tbody>
             {assignments.length === 0 ? (
               <tr>
-                <td colSpan={canManage ? 5 : 4} style={{ textAlign: 'center', color: 'var(--gray-400)', padding: '1.25rem' }}>
-                  No cohort assignments configured yet.
+                <td colSpan={canManage ? 7 : 6} style={{ textAlign: 'center', color: 'var(--gray-400)', padding: '1.25rem' }}>
+                  No cohort assignments found.
                 </td>
               </tr>
             ) : (
               assignments.map((a) => (
-                <tr key={a.id}>
+                <tr key={a.id} style={a.ended_at ? { opacity: 0.68 } : undefined}>
                   <td>
                     <span className={`badge ${a.assignment_role === 'CLASS_TEACHER' ? 'badge-info' : 'badge-warning'}`}>
                       {roleLabel(a.assignment_role)}
@@ -209,23 +262,44 @@ export const CohortAssignmentsCard: React.FC = () => {
                   <td style={{ fontWeight: 600 }}>
                     {terms.cohortUnit} {a.semester} · {a.division}
                   </td>
-                  <td>{a.department_name || '—'}</td>
+                  <td>
+                    <div>{a.department_name || '—'}</div>
+                    {a.term_name && <div style={{ fontSize: '0.7rem', color: 'var(--gray-500)' }}>{a.term_name}</div>}
+                  </td>
+                  <td style={{ fontSize: '0.75rem', color: 'var(--gray-600)' }}>
+                    {a.effective_from || a.effective_to
+                      ? `${a.effective_from || 'Start'} → ${a.effective_to || 'Open'}`
+                      : 'Always'}
+                  </td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{a.faculty_name}</div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>{a.faculty_employee_id} · {a.faculty_email}</div>
                   </td>
+                  <td>
+                    {a.replaced_by_id ? (
+                      <span className="badge" style={{ background: 'var(--gray-100)', color: 'var(--gray-600)' }}>Replaced</span>
+                    ) : a.ended_at ? (
+                      <span className="badge" style={{ background: 'var(--gray-100)', color: 'var(--gray-600)' }}>Removed</span>
+                    ) : a.is_active === false ? (
+                      <span className="badge badge-warning">Inactive / Expired</span>
+                    ) : (
+                      <span className="badge badge-success">Active</span>
+                    )}
+                  </td>
                   {canManage && (
                     <td style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ color: 'var(--red-600)' }}
-                        disabled={busy}
-                        onClick={() => void handleRemove(a.id)}
-                        title="Remove assignment"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {!a.ended_at && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--red-600)' }}
+                          disabled={busy}
+                          onClick={() => void handleRemove(a.id)}
+                          title="End assignment"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </td>
                   )}
                 </tr>

@@ -47,19 +47,46 @@ def test_phase9_2_cohort_assignments_crud_and_isolation(server):
     r2 = a1.put("/api/cohort-assignments", json={"semester": 8, "division": "A", "faculty_id": f2["id"], "assignment_role": "ACADEMIC_COORDINATOR"})
     assert r2.status_code == 200, r2.text
 
-    # Replace Class Teacher for Grade 8-A (upsert keeps single row per role)
+    # Replace Class Teacher for Grade 8-A (preserves replacement history)
     r3 = a1.put("/api/cohort-assignments", json={"semester": 8, "division": "A", "faculty_id": f2["id"], "assignment_role": "CLASS_TEACHER"})
     assert r3.status_code == 200, r3.text
-    assert r3.json()["id"] == ca_id
+    assert r3.json()["id"] != ca_id
     assert r3.json()["faculty_id"] == f2["id"]
+    new_ca_id = r3.json()["id"]
 
-    items = a1.get("/api/cohort-assignments").json()["assignments"]
-    assert len(items) == 2
+    # Default listing returns only active rows (2); include_history returns 3 (including replaced ca_id)
+    active_items = a1.get("/api/cohort-assignments").json()["assignments"]
+    assert len(active_items) == 2
+    hist_items = a1.get("/api/cohort-assignments", params={"include_history": "true"}).json()["assignments"]
+    assert len(hist_items) == 3
+    old_row = next(x for x in hist_items if x["id"] == ca_id)
+    assert old_row["replaced_by_id"] == new_ca_id
+    assert old_row["ended_at"] is not None
+
+    # Department-specific assignment for the same semester/division can coexist
+    d1_alt = a1.post("/api/onboarding/departments", json={"name": "Science Dept", "code": "SCI"}).json()["id"]
+    f3 = a1.post("/api/faculty", json={"name": "Carol Sci", "email": "carol@schone.edu", "employee_id": "T-03", "department_id": d1_alt, "designation": "Teacher"}).json()["faculty"]
+    r_dept = a1.put("/api/cohort-assignments", json={"semester": 8, "division": "A", "faculty_id": f3["id"], "department_id": d1_alt, "assignment_role": "CLASS_TEACHER"})
+    assert r_dept.status_code == 200, r_dept.text
+    assert len(a1.get("/api/cohort-assignments").json()["assignments"]) == 3
+
+    # Effective dates / automatic expiry
+    r_exp = a1.put("/api/cohort-assignments", json={"semester": 7, "division": "B", "faculty_id": f1["id"], "assignment_role": "CLASS_TEACHER", "effective_from": "2020-01-01", "effective_to": "2020-12-31"})
+    assert r_exp.status_code == 200
+    assert all(x["id"] != r_exp.json()["id"] for x in a1.get("/api/cohort-assignments").json()["assignments"])
+    assert any(x["id"] == r_exp.json()["id"] for x in a1.get("/api/cohort-assignments", params={"on_date": "2020-06-15"}).json()["assignments"])
+
+    # Class Teacher / Academic Coordinator summary & parent notice queueing
+    summary = a1.get("/api/cohort-assignments/my-summary").json()
+    assert len(summary["class_teacher_cohorts"]) >= 1
+    assert len(summary["coordinator_cohorts"]) >= 1
+    notice_res = a1.post(f"/api/cohort-assignments/{new_ca_id}/notify-parents", json={"subject": "PTM Reminder", "message": "Meeting on Friday."})
+    assert notice_res.status_code == 200, notice_res.text
 
     # Cross-institution isolation: School Two cannot assign School One's faculty or see/delete School One's assignments
     assert a2.get("/api/cohort-assignments").json()["assignments"] == []
     assert a1.put("/api/cohort-assignments", json={"semester": 8, "division": "A", "faculty_id": f_other["id"], "assignment_role": "CLASS_TEACHER"}).status_code == 404
-    assert a2.delete(f"/api/cohort-assignments/{ca_id}").status_code == 404
+    assert a2.delete(f"/api/cohort-assignments/{new_ca_id}").status_code == 404
 
     # Non-admin (faculty) cannot modify assignments
     fc = TestClient(app)
@@ -67,6 +94,7 @@ def test_phase9_2_cohort_assignments_crud_and_isolation(server):
     fc.post("/api/auth/change-password", json={"current_password": f1_pw, "new_password": "new-fac-password-1"})
     assert fc.put("/api/cohort-assignments", json={"semester": 8, "division": "A", "faculty_id": f1["id"], "assignment_role": "CLASS_TEACHER"}).status_code == 403
 
-    # Delete succeeds for owning institution admin
-    assert a1.delete(f"/api/cohort-assignments/{ca_id}").status_code == 200
-    assert len(a1.get("/api/cohort-assignments").json()["assignments"]) == 1
+    # Soft-delete succeeds for owning institution admin and preserves history
+    assert a1.delete(f"/api/cohort-assignments/{new_ca_id}").status_code == 200
+    assert all(x["id"] != new_ca_id for x in a1.get("/api/cohort-assignments").json()["assignments"])
+    assert any(x["id"] == new_ca_id and x["ended_at"] is not None for x in a1.get("/api/cohort-assignments", params={"include_history": "true"}).json()["assignments"])

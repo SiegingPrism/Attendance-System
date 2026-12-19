@@ -455,10 +455,21 @@ CREATE TABLE IF NOT EXISTS cohort_assignments (
     id TEXT PRIMARY KEY,
     institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
     department_id TEXT,
+    term_id TEXT,
     semester INTEGER NOT NULL,
     division TEXT NOT NULL,
     faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
     assignment_role TEXT NOT NULL CHECK (assignment_role IN ('CLASS_TEACHER', 'ACADEMIC_COORDINATOR')),
-    created_at TEXT NOT NULL,
-    UNIQUE (institution_id, semester, division, assignment_role)
+    effective_from TEXT,
+    effective_to TEXT,
+    ended_at TEXT,
+    replaced_by_id TEXT,
+    created_at TEXT NOT NULL
 );
+
+ALTER TABLE cohort_assignments ADD COLUMN IF NOT EXISTS term_id TEXT;
+ALTER TABLE cohort_assignments ADD COLUMN IF NOT EXISTS effective_from TEXT;
+ALTER TABLE cohort_assignments ADD COLUMN IF NOT EXISTS effective_to TEXT;
+ALTER TABLE cohort_assignments ADD COLUMN IF NOT EXISTS ended_at TEXT;
+ALTER TABLE cohort_assignments ADD COLUMN IF NOT EXISTS replaced_by_id TEXT;
+ALTER TABLE cohort_assignments DROP CONSTRAINT IF EXISTS cohort_assignments_institution_id_semester_division_assignm_key;
