@@ -1,0 +1,330 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  CheckCircle2, Circle, Download, Palette, Plus, Rocket, RotateCcw, Sparkles, Building2,
+} from 'lucide-react';
+import { api, errorMessage } from '../../api/client';
+import { useAttendance } from '../../context/AttendanceContext';
+import type { Institution, InstitutionType } from '../../types';
+
+interface CheckItem {
+  id: string;
+  label: string;
+  done: boolean;
+  required: boolean;
+  detail: string;
+}
+
+interface BatchItem {
+  id: string;
+  entity_type: string;
+  summary: string;
+  created_at: string;
+  rolled_back_at?: string | null;
+}
+
+interface OnboardingStatus {
+  institution: Institution & { timezone?: string };
+  checks: CheckItem[];
+  readiness_score: number;
+  launch_ready: boolean;
+  blockers: string[];
+  batches: BatchItem[];
+}
+
+function downloadTemplate(filename: string, headers: string[], sampleRow: Array<string | number>) {
+  const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Template');
+  XLSX.writeFile(wb, filename);
+}
+
+export const OnboardingWizardTab: React.FC = () => {
+  const { refresh } = useAttendance();
+  const [status, setStatus] = useState<OnboardingStatus | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [name, setName] = useState('');
+  const [instType, setInstType] = useState<InstitutionType>('COLLEGE');
+  const [address, setAddress] = useState('');
+  const [primaryColor, setPrimaryColor] = useState('#2563eb');
+  const [timezone, setTimezone] = useState('UTC');
+  const [thresholdPct, setThresholdPct] = useState(75);
+
+  const [deptName, setDeptName] = useState('');
+  const [deptCode, setDeptCode] = useState('');
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const data = await api<OnboardingStatus>('GET', '/api/onboarding/status');
+      setStatus(data);
+      setName(data.institution.name ?? '');
+      setInstType(data.institution.institution_type ?? 'COLLEGE');
+      setAddress(data.institution.address ?? '');
+      setPrimaryColor(data.institution.primary_color ?? '#2563eb');
+      setTimezone(data.institution.timezone ?? 'UTC');
+      setThresholdPct(Math.round((data.institution.min_attendance_threshold ?? 0.75) * 100));
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('PATCH', '/api/onboarding/branding', {
+        name: name.trim(),
+        institution_type: instType,
+        address: address.trim(),
+        primary_color: primaryColor,
+        timezone: timezone.trim() || 'UTC',
+        min_attendance_threshold: Math.max(0.5, Math.min(1, thresholdPct / 100)),
+      });
+      await Promise.all([load(), refresh()]);
+      setNotice('Institution branding and configuration saved.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddDept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('POST', '/api/onboarding/departments', { name: deptName.trim(), code: deptCode.trim().toUpperCase() });
+      setDeptName('');
+      setDeptCode('');
+      await Promise.all([load(), refresh()]);
+      setNotice('Department added.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStarterDepts = async () => {
+    const preset = instType === 'SCHOOL'
+      ? [
+          { name: 'Primary Wing', code: 'PRI' },
+          { name: 'Middle School', code: 'MID' },
+          { name: 'High School Science', code: 'HSS' },
+        ]
+      : [
+          { name: 'Computer Engineering', code: 'CE' },
+          { name: 'Mechanical Engineering', code: 'ME' },
+          { name: 'Information Technology', code: 'IT' },
+        ];
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api<{ added: number; skipped: number }>('POST', '/api/onboarding/departments/bulk', { departments: preset });
+      await Promise.all([load(), refresh()]);
+      setNotice(`Added ${res.added} starter departments (${res.skipped} already existed).`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLoadSample = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('POST', '/api/onboarding/sample-data');
+      await Promise.all([load(), refresh()]);
+      setNotice('Training sample data loaded. You can remove it anytime using Rollback below.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRollback = async (batchId: string) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('POST', `/api/onboarding/batches/${batchId}/rollback`);
+      await Promise.all([load(), refresh()]);
+      setNotice('Import batch rolled back.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const score = status?.readiness_score ?? 0;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {error && (
+        <div style={{ padding: '0.75rem 1rem', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.875rem' }}>
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div style={{ padding: '0.75rem 1rem', borderRadius: 8, background: '#dcfce7', border: '1px solid #bbf7d0', color: '#166534', fontSize: '0.875rem' }}>
+          {notice}
+        </div>
+      )}
+
+      {/* 1. Launch Readiness & Setup Completion Checklist */}
+      <div className="card" style={{ padding: '1.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Rocket size={18} color="var(--blue-600)" />
+            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>Institution Launch Readiness</h3>
+          </div>
+          <span style={{
+            padding: '0.25rem 0.65rem', borderRadius: 999, fontSize: '0.8rem', fontWeight: 700,
+            background: status?.launch_ready ? '#dcfce7' : '#fef3c7',
+            color: status?.launch_ready ? '#166534' : '#92400e',
+          }}>
+            {score}% Complete · {status?.launch_ready ? 'Ready to Launch' : `${status?.blockers.length ?? 0} Required Remaining`}
+          </span>
+        </div>
+        <div style={{ width: '100%', height: 8, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden', marginBottom: '1rem' }}>
+          <div style={{ width: `${score}%`, height: '100%', background: status?.launch_ready ? '#16a34a' : 'var(--blue-600)', transition: 'width 0.25s ease' }} />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.55rem' }}>
+          {(status?.checks ?? []).map((c) => (
+            <div key={c.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', padding: '0.55rem 0.75rem', border: '1px solid var(--border)', borderRadius: 8, background: c.done ? '#f8fafc' : '#fff' }}>
+              {c.done ? <CheckCircle2 size={16} color="#16a34a" style={{ marginTop: 2 }} /> : <Circle size={16} color="#94a3b8" style={{ marginTop: 2 }} />}
+              <div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                  {c.label} {c.required && !c.done && <span style={{ color: '#dc2626', fontSize: '0.7rem' }}>*Required</span>}
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{c.detail}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. Institution Profile, School/College Mode & Branding */}
+      <form onSubmit={(e) => void handleSaveBranding(e)} className="card" style={{ padding: '1.25rem', display: 'grid', gap: '0.85rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <Palette size={18} color="var(--blue-600)" />
+          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Institution Branding &amp; Configuration</h3>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+          <input required className="input" placeholder="Institution Name" value={name} onChange={(e) => setName(e.target.value)} />
+          <select className="input" value={instType} onChange={(e) => setInstType(e.target.value as InstitutionType)}>
+            <option value="COLLEGE">College Mode (Semesters / Divisions)</option>
+            <option value="SCHOOL">School Mode (Grades / Sections)</option>
+          </select>
+          <input className="input" placeholder="Address" value={address} onChange={(e) => setAddress(e.target.value)} />
+          <input className="input" placeholder="Timezone (e.g. Asia/Kolkata)" value={timezone} onChange={(e) => setTimezone(e.target.value)} />
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem' }}>
+            Brand Color:
+            <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem' }}>
+            Min Attendance (%):
+            <input type="number" min={50} max={100} className="input" style={{ width: 80 }} value={thresholdPct} onChange={(e) => setThresholdPct(Number(e.target.value))} />
+          </label>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="submit" className="btn btn-primary" disabled={busy}>Save Configuration</button>
+        </div>
+      </form>
+
+      {/* 3. Departments Setup */}
+      <div className="card" style={{ padding: '1.25rem', display: 'grid', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Building2 size={18} color="var(--blue-600)" />
+            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Departments Setup</h3>
+          </div>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void handleStarterDepts()}>
+            <Plus size={14} /> Add {instType === 'SCHOOL' ? 'School' : 'College'} Starter Presets
+          </button>
+        </div>
+        <form onSubmit={(e) => void handleAddDept(e)} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr auto', gap: '0.5rem' }}>
+          <input required className="input" placeholder="Department Name (e.g. Computer Engineering)" value={deptName} onChange={(e) => setDeptName(e.target.value)} />
+          <input required className="input" placeholder="Code (e.g. CE)" value={deptCode} onChange={(e) => setDeptCode(e.target.value.toUpperCase())} />
+          <button type="submit" className="btn btn-primary" disabled={busy}>Add Department</button>
+        </form>
+      </div>
+
+      {/* 4. Downloadable Excel Templates */}
+      <div className="card" style={{ padding: '1.25rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+          <Download size={18} color="var(--blue-600)" />
+          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Downloadable Excel Import Templates</h3>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('students_template.xlsx', ['name', 'roll_number', 'enrollment_number', 'email', 'semester', 'division', 'department_id'], ['Aarav Patel', '01', 'EN202601', 'aarav@school.edu', 3, 'A', 'dept-ce'])}>
+            <Download size={14} /> Students Template
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('faculty_template.xlsx', ['name', 'email', 'employee_id', 'department_id', 'designation'], ['Prof. Anita Rao', 'anita@school.edu', 'EMP-101', 'dept-ce', 'Professor'])}>
+            <Download size={14} /> Faculty Template
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('subjects_template.xlsx', ['name', 'code', 'credits', 'semester', 'department_id'], ['Mathematics', 'MATH-101', 4, 3, 'dept-ce'])}>
+            <Download size={14} /> Subjects Template
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadTemplate('timetable_template.xlsx', ['subject_code', 'faculty_email', 'semester', 'division', 'room', 'schedule_time', 'day_of_week'], ['MATH-101', 'anita@school.edu', 3, 'A', 'Room 101', '09:00 AM - 10:00 AM', 'MON'])}>
+            <Download size={14} /> Timetable Template
+          </button>
+        </div>
+      </div>
+
+      {/* 5. Training / Sample-Data Mode & Rollback */}
+      <div className="card" style={{ padding: '1.25rem', display: 'grid', gap: '0.85rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Sparkles size={18} color="var(--blue-600)" />
+              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Training Mode &amp; Import Rollback</h3>
+            </div>
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              Explore AttendPulse with an isolated sample dataset, or roll back recent onboarding batches.
+            </p>
+          </div>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void handleLoadSample()}>
+            <Sparkles size={14} /> Load Sample Data
+          </button>
+        </div>
+        {(status?.batches ?? []).length > 0 && (
+          <div style={{ display: 'grid', gap: '0.45rem' }}>
+            {(status?.batches ?? []).map((b) => (
+              <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0.75rem', border: '1px solid var(--border)', borderRadius: 8, fontSize: '0.8125rem' }}>
+                <div>
+                  <strong>{b.entity_type}</strong> — {b.summary}
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    {new Date(b.created_at).toLocaleString()} {b.rolled_back_at ? '· Rolled back' : ''}
+                  </div>
+                </div>
+                {!b.rolled_back_at && (
+                  <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.55rem', fontSize: '0.75rem', color: '#b91c1c' }} disabled={busy} onClick={() => void handleRollback(b.id)}>
+                    <RotateCcw size={13} /> Rollback
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

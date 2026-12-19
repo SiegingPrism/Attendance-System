@@ -26,6 +26,7 @@ import { ManageSubjectsModal } from './ManageSubjectsModal';
 import { ManageStudentEnrollmentsModal } from './ManageStudentEnrollmentsModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { RolesPermissionsTab } from './RolesPermissionsTab';
+import { OnboardingWizardTab } from './OnboardingWizardTab';
 import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
@@ -40,7 +41,7 @@ export const AdminDashboard: React.FC = () => {
   const terms = getTerminology(currentInstitution?.institution_type);
   const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'ROLES' | 'AUDIT' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
   const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false);
@@ -439,6 +440,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar,        show: can('classes.view') },
             { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`, Icon: Calendar, show: can('terms.manage') },
             { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert,     show: can('roles.manage') },
+            { id: 'SETUP',    label: 'Setup Wizard',       Icon: Settings,        show: can('settings.manage') },
             { id: 'AUDIT',    label: 'Audit Logs',         Icon: History,         show: can('audit.view') },
             { id: 'SETTINGS', label: 'Rules & Notices',    Icon: Settings,        show: can('settings.manage') },
           ] as const).filter((t) => t.show).map(({ id, label, Icon }) => (
@@ -1407,6 +1409,8 @@ export const AdminDashboard: React.FC = () => {
 
         {/* ── SETTINGS ── */}
         {activeTab === 'ROLES' && <RolesPermissionsTab />}
+
+        {activeTab === 'SETUP' && <OnboardingWizardTab />}
 
         {activeTab === 'SETTINGS' && (
           <div className="grid-2">
