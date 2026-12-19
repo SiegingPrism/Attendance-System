@@ -140,6 +140,33 @@ def test_phase9_1_policies_and_half_day_credit(server):
         ).fetchone()
         assert "50.0%" in ntf[0] and "2.5/5" in ntf[1]
 
+    # Verify late_grace_minutes = 0 means NO grace period (any check-in after start is LATE).
+    upd_zero = ps.put(
+        "/api/policies",
+        json={
+            "attendance_mode": "DAILY",
+            "allow_half_day": True,
+            "half_day_credit": 0.5,
+            "late_grace_minutes": 0,
+            "late_credit": 0.5,
+            "excused_counts_as_present": True,
+        },
+    )
+    assert upd_zero.status_code == 200
+    sess_zero = ps.post(
+        "/api/sessions",
+        json={"class_id": s_cls["id"], "mode": "QR", "session_type": "PERIOD", "topic": "Zero Grace"},
+    ).json()
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE sessions SET start_time = ? WHERE id = ?",
+            ((datetime.now() - timedelta(seconds=10)).isoformat(timespec="seconds"), sess_zero["id"]),
+        )
+    qr_zero = ps.get(f"/api/sessions/{sess_zero['id']}/qr").json()["payload"]
+    chk_zero = s_client.post("/api/attendance/qr", json={"payload": qr_zero})
+    assert chk_zero.status_code == 200, chk_zero.text
+    assert chk_zero.json()["status"] == "LATE"
+
 
 def test_legacy_sqlite_records_migration_adds_half_day(tmp_path):
     from app.config import settings

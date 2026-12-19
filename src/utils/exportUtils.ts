@@ -40,6 +40,7 @@ export function exportClassMatrixCSV(
   enrolledStudents: Student[],
   classRecords: AttendanceRecord[],
   policy?: AttendancePolicy | null,
+  minAttendanceThreshold = 0.75,
 ) {
   // Extract unique dates / session dates
   const dates = Array.from(
@@ -89,6 +90,7 @@ export function exportClassMatrixCSV(
       return 'A';
     });
 
+    const thresholdPct = Math.round(minAttendanceThreshold * 1000) / 10;
     return [
       stu.roll_number,
       stu.enrollment_number,
@@ -97,7 +99,7 @@ export function exportClassMatrixCSV(
       total,
       presentCount,
       `${pct}%`,
-      pct >= 75 ? 'ELIGIBLE' : 'DEFAULTER',
+      studentRecs.length === 0 ? 'No attendance records' : pct >= thresholdPct ? 'ELIGIBLE' : 'DEFAULTER',
     ];
   });
 

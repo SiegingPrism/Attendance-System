@@ -127,7 +127,7 @@ def _resolve_checkin_status(conn, sess: dict) -> str:
         return "PRESENT"
     policy = get_institution_policy(conn, inst_id)
     grace_min = int(policy.get("late_grace_minutes", 0) or 0)
-    if grace_min <= 0:
+    if grace_min < 0:
         return "PRESENT"
     start_raw = (sess.get("start_time") or "").replace("Z", "+00:00")
     try:

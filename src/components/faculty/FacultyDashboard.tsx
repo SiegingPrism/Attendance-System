@@ -35,7 +35,7 @@ export const FacultyDashboard: React.FC = () => {
     manualUpdateAttendance, removeClass, substitutions,
     lectureOverrides, saveLectureOverride, removeLectureOverride,
     offlineRollCallCount, offlineRollCalls, syncOfflineRollCalls, dismissOfflineRollCall,
-    currentInstitution, attendancePolicy,
+    currentInstitution, attendancePolicy, minAttendanceThreshold,
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
 
@@ -149,6 +149,8 @@ export const FacultyDashboard: React.FC = () => {
     present: number;
     absent: number;
     late: number;
+    halfDay: number;
+    credit: number;
   }> = {};
 
   // One ledger row per lecture (session); only closed lectures are history.
@@ -166,11 +168,15 @@ export const FacultyDashboard: React.FC = () => {
         present: 0,
         absent: 0,
         late: 0,
+        halfDay: 0,
+        credit: 0,
       };
     }
     sessionAggregates[key].total++;
+    sessionAggregates[key].credit += statusCredit(r.status, attendancePolicy);
     if (r.status === 'PRESENT' || r.status === 'EXCUSED') sessionAggregates[key].present++;
     else if (r.status === 'LATE') sessionAggregates[key].late++;
+    else if (r.status === 'HALF_DAY') sessionAggregates[key].halfDay++;
     else sessionAggregates[key].absent++;
   });
 
@@ -741,7 +747,14 @@ export const FacultyDashboard: React.FC = () => {
                               const enrolled = getClassEnrolledStudents(cls.id);
                               const recs = records.filter((r) => r.class_id === cls.id);
                               const sub = subjects.find((s) => s.id === cls.subject_id);
-                              exportClassMatrixCSV(sub?.name || 'Class', sub?.code || 'CRS', enrolled, recs);
+                              exportClassMatrixCSV(
+                                sub?.name || 'Class',
+                                sub?.code || 'CRS',
+                                enrolled,
+                                recs,
+                                attendancePolicy,
+                                minAttendanceThreshold,
+                              );
                             }}
                           >
                             <Download size={13} />
@@ -955,7 +968,9 @@ export const FacultyDashboard: React.FC = () => {
                       const cls = classes.find((c) => c.id === lec.classId);
                       const sub = subjects.find((s) => s.id === cls?.subject_id);
                       const d = new Date(lec.dateStr + 'T00:00:00');
-                      const rate = lec.total > 0 ? Math.round(((lec.present + lec.late) / lec.total) * 100) : 0;
+                      const roundedCredit = Math.round(lec.credit * 100) / 100;
+                      const rate = lec.total > 0 ? Math.round((roundedCredit / lec.total) * 100) : 0;
+                      const thresholdPct = Math.round(minAttendanceThreshold * 100);
 
                       return (
                         <tr key={lec.sessionId || idx}>
@@ -970,10 +985,15 @@ export const FacultyDashboard: React.FC = () => {
                           </td>
                           <td style={{ color: 'var(--gray-500)', fontSize: '0.8125rem' }}>{cls?.room || 'Room'}</td>
                           <td style={{ fontSize: '0.8125rem' }}>
-                            <span style={{ color: 'var(--green-600)', fontWeight: 600 }}>{lec.present + lec.late}</span> / {lec.total}
+                            <span style={{ color: 'var(--green-600)', fontWeight: 600 }}>{roundedCredit}</span> / {lec.total}
+                            {lec.halfDay > 0 && (
+                              <span style={{ fontSize: '0.7rem', color: 'var(--blue-600)', marginLeft: 6 }}>
+                                ({lec.halfDay} half-day)
+                              </span>
+                            )}
                           </td>
                           <td>
-                            <strong style={{ color: rate >= 75 ? 'var(--green-600)' : 'var(--amber-600)' }}>
+                            <strong style={{ color: rate >= thresholdPct ? 'var(--green-600)' : 'var(--amber-600)' }}>
                               {rate}%
                             </strong>
                           </td>
