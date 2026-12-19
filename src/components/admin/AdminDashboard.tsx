@@ -27,6 +27,7 @@ import { ManageStudentEnrollmentsModal } from './ManageStudentEnrollmentsModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { RolesPermissionsTab } from './RolesPermissionsTab';
 import { OnboardingWizardTab } from './OnboardingWizardTab';
+import { AttendancePolicyCard } from './AttendancePolicyCard';
 import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
@@ -1413,7 +1414,9 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'SETUP' && <OnboardingWizardTab />}
 
         {activeTab === 'SETTINGS' && (
-          <div className="grid-2">
+          <div>
+            <AttendancePolicyCard />
+            <div className="grid-2">
             {/* Rules */}
             <div style={{ padding: '1.25rem', border: '1px solid var(--gray-200)', borderRadius: 'var(--r-lg)', background: 'var(--gray-50)' }}>
               <div style={{ fontWeight: 700, fontSize: '0.9375rem', color: 'var(--gray-900)', marginBottom: '1rem' }}>Academic Attendance Rules</div>
@@ -1491,6 +1494,7 @@ export const AdminDashboard: React.FC = () => {
                   <Megaphone size={14} /> Publish Announcement
                 </button>
               </form>
+            </div>
             </div>
           </div>
         )}

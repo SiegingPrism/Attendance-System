@@ -423,3 +423,18 @@ CREATE TABLE IF NOT EXISTS import_batches (
     created_at TEXT NOT NULL,
     rolled_back_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS attendance_policies (
+    institution_id TEXT PRIMARY KEY REFERENCES institutions(id) ON DELETE CASCADE,
+    attendance_mode TEXT NOT NULL DEFAULT 'LECTURE' CHECK (attendance_mode IN ('LECTURE', 'PERIOD', 'DAILY')),
+    allow_half_day INTEGER NOT NULL DEFAULT 0,
+    half_day_credit DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+    late_grace_minutes INTEGER NOT NULL DEFAULT 10,
+    late_credit DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    excused_counts_as_present INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS session_type TEXT NOT NULL DEFAULT 'LECTURE';
+ALTER TABLE records DROP CONSTRAINT IF EXISTS records_status_check;
+ALTER TABLE records ADD CONSTRAINT records_status_check CHECK (status IN ('PRESENT', 'ABSENT', 'LATE', 'EXCUSED', 'HALF_DAY'));

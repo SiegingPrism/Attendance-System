@@ -37,7 +37,19 @@ export interface CustomRole {
   created_at: string;
 }
 
-export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED';
+export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED' | 'HALF_DAY';
+export type AttendanceMode = 'LECTURE' | 'PERIOD' | 'DAILY';
+
+export interface AttendancePolicy {
+  institution_id: string;
+  attendance_mode: AttendanceMode;
+  allow_half_day: boolean;
+  half_day_credit: number;
+  late_grace_minutes: number;
+  late_credit: number;
+  excused_counts_as_present: boolean;
+  updated_at?: string | null;
+}
 
 export type AttendanceMethod = 'QR' | 'MANUAL' | 'FACE';
 

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 
 from ..db import now_iso, rows, transaction, use_postgres
 from ..deps import Actor, current_actor, has_permission
-from ..services import all_rows, bools, get_institution_threshold, session_out, student_out
+from ..services import all_rows, bools, get_institution_policy, get_institution_threshold, session_out, student_out
 
 router = APIRouter(prefix="/api", tags=["state"])
 
@@ -59,6 +59,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "substitutions": lambda c: all_rows(c, "SELECT * FROM substitutions WHERE institution_id = ? ORDER BY date DESC, created_at DESC", (inst,)),
         "announcements": lambda c: all_rows(c, "SELECT * FROM announcements WHERE institution_id = ? ORDER BY date DESC, id DESC", (inst,)),
         "min_threshold": lambda c: get_institution_threshold(c, inst),
+        "attendance_policy": lambda c: get_institution_policy(c, inst),
     }
 
     if actor.is_admin or actor.is_super_admin:
@@ -209,6 +210,7 @@ def get_state(actor: Actor = Depends(current_actor)):
         "substitutions": res["substitutions"],
         "announcements": res["announcements"],
         "settings": {"min_attendance_threshold": res["min_threshold"]},
+        "attendance_policy": res["attendance_policy"],
         "users": res["users"],
         "students": students,
         "enrollments": res["enrollments"],

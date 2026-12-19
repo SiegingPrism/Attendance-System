@@ -14,7 +14,7 @@ from ..config import settings
 from ..db import DEFAULT_INSTITUTION_ID, new_id, now_iso, row, rows, transaction
 from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles, require_student_access
 from ..security import hash_token
-from ..services import active_term, add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_institution_threshold, get_session, is_enrolled, log_audit, subject_name_for_class, term_record_filter, upsert_record
+from ..services import active_term, add_announcement, all_rows, apply_leave_to_records, deliver_alert, get_institution_policy, get_institution_threshold, get_session, is_enrolled, log_audit, status_credit, subject_name_for_class, term_record_filter, upsert_record
 
 router = APIRouter(prefix="/api", tags=["academic"])
 
@@ -454,6 +454,7 @@ def parent_summary(token: str):
         if inst_row and inst_row.get("status") == "SUSPENDED":
             raise HTTPException(403, "This institution is currently suspended.")
         threshold = get_institution_threshold(conn, inst_id)
+        policy = get_institution_policy(conn, inst_id)
         term_clause, term_params = term_record_filter(conn, "r", "sess", institution_id=inst_id)
         records_rows = all_rows(
             conn,
@@ -467,16 +468,15 @@ def parent_summary(token: str):
             (stu["id"], *term_params),
         )
         total = len(records_rows)
-        attended = sum(1 for r in records_rows if r["status"] in ("PRESENT", "LATE", "EXCUSED"))
+        attended = round(sum(status_credit(r["status"], policy) for r in records_rows), 2)
         pct = round((attended / total) * 100, 1) if total > 0 else 100.0
 
         by_sub: dict[str, dict] = {}
         for r in records_rows:
             key = r.get("subject_code") or r["class_id"]
-            b = by_sub.setdefault(key, {"subject_code": key, "subject_name": r.get("subject_name") or "Class", "attended": 0, "conducted": 0})
+            b = by_sub.setdefault(key, {"subject_code": key, "subject_name": r.get("subject_name") or "Class", "attended": 0.0, "conducted": 0})
             b["conducted"] += 1
-            if r["status"] in ("PRESENT", "LATE", "EXCUSED"):
-                b["attended"] += 1
+            b["attended"] = round(b["attended"] + status_credit(r["status"], policy), 2)
         for b in by_sub.values():
             b["percentage"] = round((b["attended"] / b["conducted"]) * 100, 1) if b["conducted"] > 0 else 100.0
 

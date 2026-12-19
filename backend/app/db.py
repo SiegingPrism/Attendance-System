@@ -150,7 +150,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     latitude REAL,
     longitude REAL,
     radius_m INTEGER,
-    term_id TEXT
+    term_id TEXT,
+    session_type TEXT NOT NULL DEFAULT 'LECTURE'
 );
 
 CREATE TABLE IF NOT EXISTS records (
@@ -158,7 +159,7 @@ CREATE TABLE IF NOT EXISTS records (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     class_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('PRESENT','ABSENT','LATE','EXCUSED')),
+    status TEXT NOT NULL CHECK (status IN ('PRESENT','ABSENT','LATE','EXCUSED','HALF_DAY')),
     marked_at TEXT NOT NULL,
     method TEXT NOT NULL CHECK (method IN ('QR','MANUAL','FACE')),
     confidence REAL,
@@ -393,6 +394,17 @@ CREATE TABLE IF NOT EXISTS import_batches (
     created_at TEXT NOT NULL,
     rolled_back_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS attendance_policies (
+    institution_id TEXT PRIMARY KEY REFERENCES institutions(id) ON DELETE CASCADE,
+    attendance_mode TEXT NOT NULL DEFAULT 'LECTURE' CHECK (attendance_mode IN ('LECTURE','PERIOD','DAILY')),
+    allow_half_day INTEGER NOT NULL DEFAULT 0,
+    half_day_credit REAL NOT NULL DEFAULT 0.5,
+    late_grace_minutes INTEGER NOT NULL DEFAULT 10,
+    late_credit REAL NOT NULL DEFAULT 1.0,
+    excused_counts_as_present INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -598,7 +610,7 @@ _ADDED_COLUMNS = {
     "enrollments": {"effective_from": "TEXT", "effective_to": "TEXT", "suspended_from": "TEXT", "suspended_to": "TEXT", **_INST_COL},
     "enrollment_suspensions": {**_INST_COL},
     "enrollment_periods": {**_INST_COL},
-    "sessions": {"term_id": "TEXT", **_INST_COL},
+    "sessions": {"term_id": "TEXT", "session_type": "TEXT NOT NULL DEFAULT 'LECTURE'", **_INST_COL},
     "records": {"face_distance": "REAL", "liveness": "TEXT", **_INST_COL},
     "correction_requests": {"original_status": "TEXT", "audit_log_id": "TEXT", **_INST_COL},
     "leave_applications": {**_INST_COL},
@@ -656,10 +668,13 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
     faculty_sql = _table_sql(conn, "faculty")
     students_sql = _table_sql(conn, "students")
 
+    records_sql = _table_sql(conn, "records")
+
     rebuild_users = bool(users_sql) and ("SUPER_ADMIN" not in users_sql or "UNIQUE (institution_id, email)" not in users_sql)
     rebuild_faculty = bool(faculty_sql) and ("UNIQUE (institution_id, employee_id)" not in faculty_sql or "UNIQUE (institution_id, user_id)" not in faculty_sql)
     rebuild_students = bool(students_sql) and ("UNIQUE (institution_id, enrollment_number)" not in students_sql or "UNIQUE (institution_id, user_id)" not in students_sql)
-    if not (rebuild_users or rebuild_faculty or rebuild_students):
+    rebuild_records = bool(records_sql) and ("HALF_DAY" not in records_sql)
+    if not (rebuild_users or rebuild_faculty or rebuild_students or rebuild_records):
         return
 
     conn.execute("PRAGMA foreign_keys = OFF")
@@ -750,6 +765,36 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
             """)
             conn.execute("DROP TABLE students")
             conn.execute("ALTER TABLE _new_students RENAME TO students")
+
+        if rebuild_records:
+            conn.execute("DROP TABLE IF EXISTS _new_records")
+            conn.execute("""
+                CREATE TABLE _new_records (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                    class_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('PRESENT','ABSENT','LATE','EXCUSED','HALF_DAY')),
+                    marked_at TEXT NOT NULL,
+                    method TEXT NOT NULL CHECK (method IN ('QR','MANUAL','FACE')),
+                    confidence REAL,
+                    marked_by TEXT,
+                    face_distance REAL,
+                    liveness TEXT,
+                    institution_id TEXT NOT NULL DEFAULT 'inst-default',
+                    UNIQUE (session_id, student_id)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO _new_records (id, session_id, student_id, class_id, status, marked_at, method, confidence, marked_by, face_distance, liveness, institution_id)
+                SELECT id, session_id, student_id, class_id, status, marked_at, method, confidence, marked_by, face_distance, liveness,
+                       COALESCE(institution_id, 'inst-default')
+                FROM records
+            """)
+            conn.execute("DROP TABLE records")
+            conn.execute("ALTER TABLE _new_records RENAME TO records")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_records_student ON records(student_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_records_class ON records(class_id)")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

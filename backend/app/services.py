@@ -369,6 +369,46 @@ def get_institution_threshold(conn: sqlite3.Connection, institution_id: str) -> 
     return float(get_setting(conn, "min_attendance_threshold", 0.75))
 
 
+def get_institution_policy(conn: sqlite3.Connection, institution_id: str) -> dict[str, Any]:
+    """Return the institution's attendance policy (sensible defaults based on SCHOOL vs COLLEGE mode)."""
+    r = row(conn.execute("SELECT * FROM attendance_policies WHERE institution_id = ?", (institution_id,)).fetchone())
+    if r:
+        return {
+            "institution_id": institution_id,
+            "attendance_mode": r["attendance_mode"],
+            "allow_half_day": bool(r["allow_half_day"]),
+            "half_day_credit": float(r["half_day_credit"]),
+            "late_grace_minutes": int(r["late_grace_minutes"]),
+            "late_credit": float(r["late_credit"]),
+            "excused_counts_as_present": bool(r["excused_counts_as_present"]),
+            "updated_at": r.get("updated_at"),
+        }
+    inst = row(conn.execute("SELECT institution_type FROM institutions WHERE id = ?", (institution_id,)).fetchone())
+    is_school = bool(inst and inst.get("institution_type") == "SCHOOL")
+    return {
+        "institution_id": institution_id,
+        "attendance_mode": "DAILY" if is_school else "LECTURE",
+        "allow_half_day": is_school,
+        "half_day_credit": 0.5,
+        "late_grace_minutes": 10,
+        "late_credit": 1.0,
+        "excused_counts_as_present": True,
+        "updated_at": None,
+    }
+
+
+def status_credit(status: str, policy: dict[str, Any]) -> float:
+    if status == "PRESENT":
+        return 1.0
+    if status == "HALF_DAY":
+        return float(policy.get("half_day_credit", 0.5))
+    if status == "LATE":
+        return float(policy.get("late_credit", 1.0))
+    if status == "EXCUSED":
+        return 1.0 if policy.get("excused_counts_as_present", True) else 0.0
+    return 0.0
+
+
 def active_term(conn: sqlite3.Connection, institution_id: str) -> dict[str, Any] | None:
     return row(
         conn.execute(

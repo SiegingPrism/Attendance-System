@@ -16,12 +16,12 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    close_session, finalize_absences, flush_queued_alerts, get_session, is_enrolled, log_audit, resolve_term_id_for_date, session_out, subject_name_for_class, upsert_record,
+    close_session, finalize_absences, flush_queued_alerts, get_institution_policy, get_session, is_enrolled, log_audit, resolve_term_id_for_date, session_out, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
 
-Status = Literal["PRESENT", "ABSENT", "LATE", "EXCUSED"]
+Status = Literal["PRESENT", "ABSENT", "LATE", "EXCUSED", "HALF_DAY"]
 
 MAX_FACE_SAMPLES = 8
 # A face mark needs this many separate frontal frames that all match the student.
@@ -37,6 +37,7 @@ class StartSessionIn(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     radius_m: int | None = Field(default=None, ge=20, le=2000)
+    session_type: Literal["LECTURE", "PERIOD", "DAILY"] | None = None
 
 
 class QRCheckIn(BaseModel):
@@ -78,6 +79,7 @@ class RollCallIn(BaseModel):
     topic: str | None = Field(default=None, max_length=300)
     roster: list[RollCallEntry]
     request_id: str | None = Field(default=None, max_length=80)
+    session_type: Literal["LECTURE", "PERIOD", "DAILY"] | None = None
 
 
 class FaceEnrollIn(BaseModel):
@@ -356,6 +358,10 @@ def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
     require_permission(actor, "attendance.edit")
     with transaction() as conn:
         sess = _owned_session(conn, actor, body.session_id)
+        if body.status == "HALF_DAY":
+            policy = get_institution_policy(conn, actor.institution_id)
+            if not policy["allow_half_day"]:
+                raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")
         if not is_enrolled(conn, body.student_id, sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "Student is not enrolled in this class.")
         prev = row(conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], body.student_id)).fetchone())
@@ -375,6 +381,10 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_permission(actor, "attendance.take")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, on_date=body.date)
+        if any(r.status == "HALF_DAY" for r in body.roster):
+            policy = get_institution_policy(conn, actor.institution_id)
+            if not policy["allow_half_day"]:
+                raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")
         req_key = (body.request_id or "").strip()
         if req_key:
             digest = hashlib.sha256(f"{actor.user['id']}:{req_key}".encode()).hexdigest()[:24]

@@ -32,6 +32,7 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.custom_roles,
   public.institution_memberships,
   public.institution_invites,
-  public.import_batches
+  public.import_batches,
+  public.attendance_policies
 FROM PUBLIC, anon, authenticated;
 COMMIT;
