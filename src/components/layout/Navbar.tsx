@@ -24,6 +24,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
     currentInstitution,
     memberships,
     switchInstitution,
+    setDefaultInstitution,
     acceptInvite,
     currentStudent,
     isAuthenticated,
@@ -135,27 +136,49 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
 
           {/* Workspace Switcher & Join Institution for multi-institution accounts */}
           {memberships.length > 1 && currentInstitution && (
-            <select
-              aria-label="Switch institution workspace"
-              value={currentInstitution.id}
-              onChange={(e) => void switchInstitution(e.target.value)}
-              style={{
-                padding: '0.3rem 0.55rem',
-                borderRadius: 6,
-                border: '1px solid var(--border)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                background: 'var(--bg-white)',
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-              }}
-            >
-              {memberships.map((m) => (
-                <option key={m.institution_id} value={m.institution_id}>
-                  {m.institution_name} ({m.custom_role_name || m.role})
-                </option>
-              ))}
-            </select>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <select
+                aria-label="Switch institution workspace"
+                value={currentInstitution.id}
+                onChange={(e) => void switchInstitution(e.target.value)}
+                style={{
+                  padding: '0.3rem 0.55rem',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  background: 'var(--bg-white)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                }}
+              >
+                {memberships.map((m) => (
+                  <option key={m.institution_id} value={m.institution_id}>
+                    {m.institution_name} ({m.custom_role_name || m.role}){m.is_default ? ' ★' : ''}
+                  </option>
+                ))}
+              </select>
+              {(() => {
+                const activeMem = memberships.find((m) => m.institution_id === currentInstitution.id);
+                if (!activeMem || activeMem.is_default) {
+                  return (
+                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                      Default
+                    </span>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.24rem 0.5rem', fontSize: '0.7rem' }}
+                    onClick={() => void setDefaultInstitution(currentInstitution.id)}
+                  >
+                    Set Default
+                  </button>
+                );
+              })()}
+            </div>
           )}
           {isAuthenticated && currentRole !== 'SUPER_ADMIN' && (
             <button

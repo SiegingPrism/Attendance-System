@@ -25,6 +25,11 @@ def _slug_email(name: str, domain: str) -> str:
     return f"{base}@{domain}"
 
 
+def _require_department_match(actor: Actor, department_id: str | None, label: str = "records") -> None:
+    if actor.is_admin and actor.department_id and department_id != actor.department_id:
+        raise HTTPException(403, f"You can only manage {label} in your assigned department.")
+
+
 def _unique_email(conn, email: str) -> str:
     local, _, domain = email.partition("@")
     candidate, n = email, 1
@@ -134,6 +139,7 @@ def enroll_portrait(student_id: str, body: PortraitIn, actor: Actor = Depends(cu
 def add_student(body: RegistrationIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     require_permission(actor, "students.manage")
+    _require_department_match(actor, body.department_id, "students")
     with transaction() as conn:
         stu, temp_password = _create_student(conn, body, actor.institution_id)
         ensure_user_memberships(conn)
@@ -235,9 +241,10 @@ def remove_student(student_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     require_permission(actor, "students.manage")
     with transaction() as conn:
-        stu = row(conn.execute("SELECT user_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+        stu = row(conn.execute("SELECT user_id, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
+        _require_department_match(actor, stu.get("department_id"), "students")
         conn.execute("DELETE FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id))
         _remove_institution_user_access(conn, stu["user_id"], actor.institution_id)
     return {"ok": True}
@@ -248,9 +255,10 @@ def reset_student_password(student_id: str, actor: Actor = Depends(current_actor
     require_roles(actor, "ADMIN")
     require_permission(actor, "students.manage")
     with transaction() as conn:
-        stu = row(conn.execute("SELECT user_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+        stu = row(conn.execute("SELECT user_id, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
+        _require_department_match(actor, stu.get("department_id"), "students")
         mem_count = conn.execute(
             "SELECT COUNT(DISTINCT institution_id) FROM institution_memberships WHERE user_id = ?",
             (stu["user_id"],),
@@ -276,8 +284,10 @@ def set_enrollments(student_id: str, body: EnrollmentsIn, actor: Actor = Depends
     require_roles(actor, "ADMIN")
     require_permission(actor, "students.manage")
     with transaction() as conn:
-        if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
+        stu = row(conn.execute("SELECT id, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+        if not stu:
             raise HTTPException(404, "Student not found.")
+        _require_department_match(actor, stu.get("department_id"), "students")
         valid = {r[0] for r in conn.execute("SELECT id FROM classes WHERE institution_id = ?", (actor.institution_id,))}
         wanted = [c for c in dict.fromkeys(body.class_ids) if c in valid]
         conn.execute("DELETE FROM enrollments WHERE student_id = ?", (student_id,))
@@ -311,6 +321,7 @@ class FacultyPatch(BaseModel):
 def add_faculty(body: FacultyIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     require_permission(actor, "faculty.manage")
+    _require_department_match(actor, body.department_id, "faculty")
     with transaction() as conn:
         email = str(body.email).strip()
         if conn.execute("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone():
@@ -401,6 +412,9 @@ def update_faculty(faculty_id: str, body: FacultyPatch, actor: Actor = Depends(c
         fac = row(conn.execute("SELECT * FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id)).fetchone())
         if not fac:
             raise HTTPException(404, "Faculty not found.")
+        _require_department_match(actor, fac.get("department_id"), "faculty")
+        if "department_id" in changes:
+            _require_department_match(actor, changes["department_id"], "faculty")
         if "email" in changes:
             changes["email"] = str(changes["email"])
             if not _is_shared_account(conn, fac["user_id"]):
@@ -423,9 +437,10 @@ def remove_faculty(faculty_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     require_permission(actor, "faculty.manage")
     with transaction() as conn:
-        fac = row(conn.execute("SELECT user_id FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id)).fetchone())
+        fac = row(conn.execute("SELECT user_id, department_id FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id)).fetchone())
         if not fac:
             raise HTTPException(404, "Faculty not found.")
+        _require_department_match(actor, fac.get("department_id"), "faculty")
         conn.execute("UPDATE classes SET faculty_id = '' WHERE faculty_id = ? AND institution_id = ?", (faculty_id, actor.institution_id))
         conn.execute("DELETE FROM faculty WHERE id = ? AND institution_id = ?", (faculty_id, actor.institution_id))
         _remove_institution_user_access(conn, fac["user_id"], actor.institution_id)
@@ -455,6 +470,7 @@ class SubjectPatch(BaseModel):
 def add_subject(body: SubjectIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN")
     require_permission(actor, "classes.manage")
+    _require_department_match(actor, body.department_id, "subjects")
     sub = {"id": new_id("sub"), "name": body.name.strip(), "code": body.code.strip().upper(),
            "credits": body.credits, "department_id": body.department_id, "semester": body.semester,
            "institution_id": actor.institution_id}
@@ -795,6 +811,7 @@ def promote_students(body: PromoteStudentsIn, actor: Actor = Depends(current_act
             stu = row(conn.execute("SELECT * FROM students WHERE id = ? AND institution_id = ?", (sid, actor.institution_id)).fetchone())
             if not stu:
                 continue
+            _require_department_match(actor, stu.get("department_id"), "students")
             new_div = (body.target_division or stu["division"]).strip().upper()
             has_classes = conn.execute(
                 "SELECT 1 FROM classes WHERE semester = ? AND UPPER(division) = ? AND institution_id = ?",
@@ -845,8 +862,10 @@ def transfer_student_section(student_id: str, body: StudentTransferIn, actor: Ac
         raise HTTPException(400, "End date must be on or after the effective date.")
     prev_end = (date.fromisoformat(body.effective_date) - timedelta(days=1)).isoformat()
     with transaction() as conn:
-        if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
+        stu = row(conn.execute("SELECT id, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+        if not stu:
             raise HTTPException(404, "Student not found.")
+        _require_department_match(actor, stu.get("department_id"), "students")
         if not conn.execute("SELECT 1 FROM classes WHERE id = ? AND institution_id = ?", (body.to_class_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Destination class not found.")
         if body.end_date:
@@ -893,8 +912,10 @@ def enroll_student_elective(student_id: str, body: StudentElectiveIn, actor: Act
     if body.effective_from and body.effective_to and body.effective_to < body.effective_from:
         raise HTTPException(400, "Effective end date must be on or after the start date.")
     with transaction() as conn:
-        if not conn.execute("SELECT 1 FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone():
+        stu = row(conn.execute("SELECT id, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+        if not stu:
             raise HTTPException(404, "Student not found.")
+        _require_department_match(actor, stu.get("department_id"), "students")
         if not conn.execute("SELECT 1 FROM classes WHERE id = ? AND institution_id = ?", (body.class_id, actor.institution_id)).fetchone():
             raise HTTPException(404, "Elective class not found.")
         conn.execute(

@@ -609,7 +609,10 @@ def get_missed_sessions(days: int = 7, actor: Actor = Depends(current_actor)):
             ).fetchall()
         }
         classes_rows = all_rows(conn, "SELECT * FROM classes WHERE institution_id = ?", (inst,))
-        subjects_by_id = {s["id"]: s for s in all_rows(conn, "SELECT id, name, code FROM subjects WHERE institution_id = ?", (inst,))}
+        subjects_by_id = {s["id"]: s for s in all_rows(conn, "SELECT id, name, code, department_id FROM subjects WHERE institution_id = ?", (inst,))}
+        if actor.is_admin and actor.department_id:
+            subjects_by_id = {sid: s for sid, s in subjects_by_id.items() if s.get("department_id") == actor.department_id}
+            classes_rows = [c for c in classes_rows if c["subject_id"] in subjects_by_id]
         faculty_by_id = {f["id"]: f for f in all_rows(conn, "SELECT id, name, email FROM faculty WHERE institution_id = ?", (inst,))}
 
     closed_keys: set[tuple[str, str]] = set()

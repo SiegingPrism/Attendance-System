@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
+import { useAttendance } from '../../context/AttendanceContext';
 import type { CustomRole } from '../../types';
 
 interface PermissionItem {
@@ -57,6 +58,7 @@ interface RolesPayload {
 }
 
 export const RolesPermissionsTab: React.FC = () => {
+  const { departments } = useAttendance();
   const [data, setData] = useState<RolesPayload | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,6 +71,7 @@ export const RolesPermissionsTab: React.FC = () => {
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState<'ADMIN' | 'FACULTY' | 'STUDENT'>('FACULTY');
   const [memberCustomRoleId, setMemberCustomRoleId] = useState('');
+  const [memberDeptId, setMemberDeptId] = useState('');
 
   const [inviteRole, setInviteRole] = useState<'ADMIN' | 'FACULTY' | 'STUDENT'>('FACULTY');
   const [inviteCustomRoleId, setInviteCustomRoleId] = useState('');
@@ -133,13 +136,14 @@ export const RolesPermissionsTab: React.FC = () => {
     }
   };
 
-  const handleAssignUserRole = async (userId: string, customRoleId: string) => {
+  const handleAssignUserRole = async (userId: string, customRoleId: string, departmentId?: string | null) => {
     setBusy(true);
     setError('');
     try {
       await api('POST', '/api/roles/assign', {
         user_id: userId,
         custom_role_id: customRoleId || null,
+        department_id: departmentId || null,
       });
       await load();
     } catch (err) {
@@ -158,8 +162,10 @@ export const RolesPermissionsTab: React.FC = () => {
         email: memberEmail.trim(),
         role: memberRole,
         custom_role_id: memberCustomRoleId || null,
+        department_id: memberDeptId || null,
       });
       setMemberEmail('');
+      setMemberDeptId('');
       await load();
     } catch (err) {
       setError(errorMessage(err));
@@ -284,7 +290,7 @@ export const RolesPermissionsTab: React.FC = () => {
           <UserPlus size={18} color="var(--blue-600)" />
           <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Institution Members &amp; Role Assignment</h3>
         </div>
-        <form onSubmit={(e) => void handleAddMember(e)} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: '0.5rem', marginBottom: '1rem' }}>
+        <form onSubmit={(e) => void handleAddMember(e)} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: '0.5rem', marginBottom: '1rem' }}>
           <input required type="email" placeholder="Existing user email to add to workspace" value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} className="input" />
           <select value={memberRole} onChange={(e) => setMemberRole(e.target.value as 'ADMIN' | 'FACULTY' | 'STUDENT')} className="input">
             <option value="FACULTY">Faculty</option>
@@ -294,6 +300,10 @@ export const RolesPermissionsTab: React.FC = () => {
           <select value={memberCustomRoleId} onChange={(e) => setMemberCustomRoleId(e.target.value)} className="input">
             <option value="">Default Role</option>
             {(data?.roles ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+          <select value={memberDeptId} onChange={(e) => setMemberDeptId(e.target.value)} className="input" aria-label="Department scope for new member">
+            <option value="">Institution-wide</option>
+            {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
           <button type="submit" className="btn btn-primary" disabled={busy}>Add Member</button>
         </form>
@@ -306,6 +316,7 @@ export const RolesPermissionsTab: React.FC = () => {
                 <th style={{ padding: '0.5rem' }}>Email</th>
                 <th style={{ padding: '0.5rem' }}>Base Role</th>
                 <th style={{ padding: '0.5rem' }}>Custom Role</th>
+                <th style={{ padding: '0.5rem' }}>Department Scope</th>
                 <th style={{ padding: '0.5rem' }}>Status</th>
                 <th style={{ padding: '0.5rem', textAlign: 'right' }}>Access</th>
               </tr>
@@ -313,10 +324,7 @@ export const RolesPermissionsTab: React.FC = () => {
             <tbody>
               {(data?.members ?? []).slice(0, 30).map((m) => (
                 <tr key={m.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '0.5rem', fontWeight: 600 }}>
-                    {m.name}
-                    {m.department_id && <span style={{ marginLeft: 6, fontSize: '0.7rem', color: 'var(--text-muted)' }}>({m.department_id})</span>}
-                  </td>
+                  <td style={{ padding: '0.5rem', fontWeight: 600 }}>{m.name}</td>
                   <td style={{ padding: '0.5rem' }}>{m.email}</td>
                   <td style={{ padding: '0.5rem' }}>{m.role}</td>
                   <td style={{ padding: '0.5rem' }}>
@@ -325,11 +333,26 @@ export const RolesPermissionsTab: React.FC = () => {
                       style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
                       value={m.custom_role_id ?? ''}
                       disabled={busy}
-                      onChange={(e) => void handleAssignUserRole(m.user_id, e.target.value)}
+                      onChange={(e) => void handleAssignUserRole(m.user_id, e.target.value, m.department_id ?? '')}
                     >
                       <option value="">Standard ({m.role})</option>
                       {(data?.roles ?? []).map((r) => (
                         <option key={r.id} value={r.id}>{r.name}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td style={{ padding: '0.5rem' }}>
+                    <select
+                      className="input"
+                      style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                      aria-label={`Department scope for ${m.name}`}
+                      value={m.department_id ?? ''}
+                      disabled={busy}
+                      onChange={(e) => void handleAssignUserRole(m.user_id, m.custom_role_id ?? '', e.target.value)}
+                    >
+                      <option value="">Institution-wide</option>
+                      {departments.map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
                       ))}
                     </select>
                   </td>

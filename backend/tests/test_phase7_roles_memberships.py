@@ -411,6 +411,12 @@ def test_phase7_3_hod_2fa_multichild_and_audit(server):
     assert hod_state["me"]["department_id"] == "dept-ce"
     assert all(s["department_id"] == "dept-ce" for s in hod_state["students"])
     assert all(s["id"] != other_stu_id for s in hod_state["students"])
+    # HOD cannot promote, delete, or reset password for students in another department
+    assert hod.post("/api/students/promote", json={"student_ids": [other_stu_id], "target_semester": 4}).status_code == 403
+    assert hod.delete(f"/api/students/{other_stu_id}").status_code == 403
+    assert hod.post(f"/api/students/{other_stu_id}/reset-password").status_code == 403
+    assert hod.post("/api/students", json={"name": "Cross Dept", "roll_number": "92", "department_id": "dept-me", "semester": 3, "division": "A"}).status_code == 403
+    assert hod.post("/api/faculty", json={"name": "Cross Fac", "email": "cf@college.edu", "department_id": "dept-me"}).status_code == 403
 
     # 3. Membership suspension & role audit history
     roles_overview = default_admin.get("/api/roles").json()

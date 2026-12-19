@@ -144,6 +144,7 @@ interface AttendanceContextType {
   login: (identifier: string, password: string, role?: UserRole, institutionCode?: string, totpCode?: string) => Promise<UserRole>;
   logout: () => Promise<void>;
   switchInstitution: (institutionId: string) => Promise<void>;
+  setDefaultInstitution: (institutionId: string) => Promise<void>;
   acceptInvite: (code: string) => Promise<{ joined_institution_name: string }>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refresh: () => Promise<void>;
@@ -492,6 +493,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const switchInstitution = useCallback(
     async (institutionId: string) => {
       await api('POST', '/api/auth/switch-institution', { institution_id: institutionId });
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const setDefaultInstitution = useCallback(
+    async (institutionId: string) => {
+      await api('POST', '/api/auth/default-institution', { institution_id: institutionId });
       await refresh();
     },
     [refresh]
@@ -1205,6 +1214,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     login,
     logout,
     switchInstitution,
+    setDefaultInstitution,
     acceptInvite,
     changePassword,
     refresh,
