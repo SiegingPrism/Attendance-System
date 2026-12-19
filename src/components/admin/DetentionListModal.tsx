@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { X, Printer, ShieldAlert, Download } from 'lucide-react';
 import { exportToCSV } from '../../utils/exportUtils';
+import { computeRecordSummary } from '../../utils/attendanceCalc';
 
 interface DetentionListModalProps {
   isOpen: boolean;
@@ -12,7 +13,7 @@ export const DetentionListModal: React.FC<DetentionListModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { students, records, departments, minAttendanceThreshold } = useAttendance();
+  const { students, records, departments, minAttendanceThreshold, attendancePolicy } = useAttendance();
 
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
   const [selectedSem, setSelectedSem] = useState<string>('ALL');
@@ -24,17 +25,14 @@ export const DetentionListModal: React.FC<DetentionListModalProps> = ({
   // Compute student stats
   const allStats = students.map((stu) => {
     const rs = records.filter((r) => r.student_id === stu.id);
-    const conducted = rs.length;
-    const present = rs.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'EXCUSED').length;
-    const pct = conducted > 0 ? Math.round((present / conducted) * 1000) / 10 : 100;
-    const isDefaulter = pct < thresholdPct;
+    const summary = computeRecordSummary(rs, minAttendanceThreshold, attendancePolicy);
     return {
       student: stu,
-      conducted,
-      present,
-      absent: Math.max(0, conducted - present),
-      pct,
-      isDefaulter,
+      conducted: summary.conducted,
+      present: summary.attended,
+      absent: summary.absent,
+      pct: summary.pct,
+      isDefaulter: summary.conducted > 0 && summary.isLow,
     };
   });
 

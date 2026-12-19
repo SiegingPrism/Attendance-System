@@ -1,6 +1,7 @@
 """Attendance sessions, QR check-in, face recognition marks, manual marks and roll call."""
 from __future__ import annotations
 
+from datetime import datetime
 import hashlib
 import json
 import threading
@@ -16,7 +17,7 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    close_session, finalize_absences, flush_queued_alerts, get_institution_policy, get_session, is_enrolled, log_audit, resolve_term_id_for_date, session_out, subject_name_for_class, upsert_record,
+    close_session, finalize_absences, flush_queued_alerts, get_institution_policy, get_session, is_enrolled, log_audit, resolve_term_id_for_date, session_out, status_credit, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
@@ -119,6 +120,44 @@ def _owned_session(conn, actor: Actor, session_id: str) -> dict:
 # ── Sessions ─────────────────────────────────────────────────────────────────
 
 
+def _resolve_checkin_status(conn, sess: dict) -> str:
+    """Return 'LATE' when check-in occurs after the institution's configured grace period, else 'PRESENT'."""
+    inst_id = sess.get("institution_id")
+    if not inst_id:
+        return "PRESENT"
+    policy = get_institution_policy(conn, inst_id)
+    grace_min = int(policy.get("late_grace_minutes", 0) or 0)
+    if grace_min <= 0:
+        return "PRESENT"
+    start_raw = (sess.get("start_time") or "").replace("Z", "+00:00")
+    try:
+        started = datetime.fromisoformat(start_raw)
+        now_dt = datetime.fromisoformat(now_iso().replace("Z", "+00:00"))
+        if started.tzinfo is not None and now_dt.tzinfo is None:
+            started = started.replace(tzinfo=None)
+        elif started.tzinfo is None and now_dt.tzinfo is not None:
+            now_dt = now_dt.replace(tzinfo=None)
+        elapsed_sec = (now_dt - started).total_seconds()
+        if elapsed_sec > grace_min * 60:
+            return "LATE"
+    except ValueError:
+        return "PRESENT"
+    return "PRESENT"
+
+
+def _check_duplicate_daily_session(conn, class_id: str, lecture_date: str, institution_id: str) -> None:
+    """Prevent duplicate DAILY sessions for the same class and date."""
+    dup = conn.execute(
+        """SELECT id FROM sessions
+           WHERE class_id = ? AND institution_id = ? AND session_type = 'DAILY'
+             AND substr(start_time, 1, 10) = ?
+           LIMIT 1""",
+        (class_id, institution_id, lecture_date),
+    ).fetchone()
+    if dup is not None:
+        raise HTTPException(409, "A DAILY attendance session already exists for this class on this date.")
+
+
 @router.post("/sessions")
 def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
@@ -128,6 +167,11 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     pending_alerts: list[dict] = []
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
+        policy = get_institution_policy(conn, actor.institution_id)
+        session_type = body.session_type or policy["attendance_mode"]
+        start_ts = now_iso()
+        if session_type == "DAILY":
+            _check_duplicate_daily_session(conn, cls["id"], start_ts[:10], actor.institution_id)
         acting_faculty_id = actor.faculty["id"] if (actor.role == "FACULTY" and actor.faculty) else cls["faculty_id"]
         # One live session per acting instructor: close only their own previous active sessions.
         for old in conn.execute(
@@ -135,10 +179,10 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
             (acting_faculty_id, actor.institution_id),
         ).fetchall():
             close_session(conn, dict(old), pending_alerts=pending_alerts)
-        start_ts = now_iso()
         sess = {
             "id": new_id("sess"), "class_id": cls["id"], "faculty_id": acting_faculty_id, "start_time": start_ts,
             "end_time": None, "status": "ACTIVE", "topic": (body.topic or "").strip() or None, "mode": body.mode,
+            "session_type": session_type,
             "require_location": int(body.require_location),
             "latitude": body.latitude if body.require_location else None,
             "longitude": body.longitude if body.require_location else None,
@@ -148,9 +192,9 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
         }
         conn.execute(
             """INSERT INTO sessions
-               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id, institution_id)
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, session_type, require_location, latitude, longitude, radius_m, term_id, institution_id)
                VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
+               :mode, :session_type, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
             sess,
         )
     if pending_alerts:
@@ -220,9 +264,10 @@ def qr_check_in(body: QRCheckIn, actor: Actor = Depends(current_actor)):
         ).fetchone())
         if existing and existing["status"] in ("PRESENT", "LATE"):
             raise HTTPException(409, "Your attendance is already recorded for this session.")
-        upsert_record(conn, sess, student["id"], "PRESENT", "QR", actor.user["id"])
+        mark_status = _resolve_checkin_status(conn, sess)
+        upsert_record(conn, sess, student["id"], mark_status, "QR", actor.user["id"])
         subject = subject_name_for_class(conn, sess["class_id"])
-    return {"success": True, "message": f"Marked PRESENT for {subject}.", "subject": subject}
+    return {"success": True, "status": mark_status, "message": f"Marked {mark_status} for {subject}.", "subject": subject}
 
 
 # ── Face recognition ─────────────────────────────────────────────────────────
@@ -293,14 +338,15 @@ def face_mark(session_id: str, body: FaceMarkIn, actor: Actor = Depends(current_
                 "yaw_range": round(live.yaw_max - live.yaw_min, 3),
             }
         confidence = round(max(0.0, 1.0 - distance), 3)
-        rec = upsert_record(conn, sess, body.student_id, "PRESENT", "FACE", actor.user["id"], confidence)
+        mark_status = _resolve_checkin_status(conn, sess)
+        rec = upsert_record(conn, sess, body.student_id, mark_status, "FACE", actor.user["id"], confidence)
         conn.execute(
             "UPDATE records SET face_distance = ?, liveness = ? WHERE id = ?",
             (round(distance, 4), live.summary(), rec["id"]),
         )
     return {
-        "status": "MARKED", "student_name": name, "confidence": confidence,
-        "message": f"{name} marked PRESENT ({round(confidence * 100)}% match, head-turn verified).",
+        "status": "MARKED", "attendance_status": mark_status, "student_name": name, "confidence": confidence,
+        "message": f"{name} marked {mark_status} ({round(confidence * 100)}% match, head-turn verified).",
     }
 
 
@@ -381,10 +427,9 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_permission(actor, "attendance.take")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, on_date=body.date)
-        if any(r.status == "HALF_DAY" for r in body.roster):
-            policy = get_institution_policy(conn, actor.institution_id)
-            if not policy["allow_half_day"]:
-                raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")
+        policy = get_institution_policy(conn, actor.institution_id)
+        if any(r.status == "HALF_DAY" for r in body.roster) and not policy["allow_half_day"]:
+            raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")
         req_key = (body.request_id or "").strip()
         if req_key:
             digest = hashlib.sha256(f"{actor.user['id']}:{req_key}".encode()).hexdigest()[:24]
@@ -395,10 +440,14 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
                 return {"recorded_count": recorded, "session_id": sess_id, "deduplicated": True}
         else:
             sess_id = new_id("sess")
+        session_type = body.session_type or policy["attendance_mode"]
+        if session_type == "DAILY":
+            _check_duplicate_daily_session(conn, cls["id"], body.date, actor.institution_id)
         sess = {
             "id": sess_id, "class_id": cls["id"], "faculty_id": cls["faculty_id"],
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
-            "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "require_location": 0,
+            "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "session_type": session_type,
+            "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,
             "term_id": resolve_term_id_for_date(conn, body.date, actor.institution_id),
             "institution_id": actor.institution_id,
@@ -406,9 +455,9 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
         sess["end_time"] = sess["start_time"]
         conn.execute(
             """INSERT INTO sessions
-               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, require_location, latitude, longitude, radius_m, term_id, institution_id)
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, session_type, require_location, latitude, longitude, radius_m, term_id, institution_id)
                VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
+               :mode, :session_type, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
             sess,
         )
         count = 0

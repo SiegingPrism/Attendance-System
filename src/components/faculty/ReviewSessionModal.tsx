@@ -28,7 +28,11 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
     getClassEnrolledStudents,
     manualUpdateAttendance,
     closeAttendanceSession,
+    attendancePolicy,
   } = useAttendance();
+  const statusChoices = attendancePolicy?.allow_half_day
+    ? (['PRESENT', 'LATE', 'HALF_DAY', 'ABSENT', 'EXCUSED'] as const)
+    : (['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as const);
 
   const [filter, setFilter] = useState<ReviewFilter>('ALL');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -225,6 +229,8 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
                           <span className="badge badge-success">Present</span>
                         ) : rec.status === 'LATE' ? (
                           <span className="badge" style={{ background: 'var(--blue-50)', color: 'var(--blue-700)' }}>Late</span>
+                        ) : rec.status === 'HALF_DAY' ? (
+                          <span className="badge" style={{ background: 'var(--amber-50)', color: 'var(--amber-700)' }}>Half Day</span>
                         ) : rec.status === 'EXCUSED' ? (
                           <span className="badge badge-info">Excused</span>
                         ) : (
@@ -235,7 +241,7 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
                         {rec ? (rec.method === 'FACE' ? 'Camera' : rec.method === 'QR' ? 'QR' : 'Manual') : '—'}
                       </td>
                       <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        {(['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as const).map((st) => {
+                        {statusChoices.map((st) => {
                           const active = rec?.status === st;
                           return (
                             <button
@@ -246,7 +252,7 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
                               className={`btn btn-xs ${active ? 'btn-primary' : 'btn-ghost'}`}
                               style={{ marginLeft: 3, fontSize: '0.6875rem' }}
                             >
-                              {st === 'PRESENT' ? 'Present' : st === 'LATE' ? 'Late' : st === 'ABSENT' ? 'Absent' : 'Excused'}
+                              {st === 'PRESENT' ? 'Present' : st === 'LATE' ? 'Late' : st === 'HALF_DAY' ? 'Half Day' : st === 'ABSENT' ? 'Absent' : 'Excused'}
                             </button>
                           );
                         })}

@@ -33,6 +33,7 @@ def student_out(r: dict[str, Any], face: dict[str, Any] | None, include_face_det
 
 def session_out(r: dict[str, Any]) -> dict[str, Any]:
     out = {k: r[k] for k in ("id", "class_id", "faculty_id", "start_time", "end_time", "status", "topic", "mode")}
+    out["session_type"] = r.get("session_type") or "LECTURE"
     out["term_id"] = r.get("term_id")
     out["require_location"] = bool(r.get("require_location"))
     # QR codes are fetched from /api/sessions/{id}/qr by the session owner only.
@@ -468,19 +469,24 @@ def check_early_warnings(
     if not sids:
         return 0
     threshold = get_institution_threshold(conn, inst_id)
+    policy = get_institution_policy(conn, inst_id)
     warn_cutoff = threshold + 0.05
     placeholders = ", ".join("?" for _ in sids)
     term_clause, term_params = term_record_filter(conn, "r", "s", institution_id=inst_id)
-    stats = conn.execute(
-        f"""SELECT r.student_id,
-                   SUM(CASE WHEN r.status IN ('PRESENT', 'LATE', 'EXCUSED') THEN 1 ELSE 0 END) AS attended,
-                   COUNT(*) AS total
+    raw_records = conn.execute(
+        f"""SELECT r.student_id, r.status
             FROM records r
             LEFT JOIN sessions s ON s.id = r.session_id
-            WHERE r.student_id IN ({placeholders}) AND {term_clause}
-            GROUP BY r.student_id""",
+            WHERE r.student_id IN ({placeholders}) AND {term_clause}""",
         (*sids, *term_params),
     ).fetchall()
+    stats_map: dict[str, list[float]] = {}
+    for rec in raw_records:
+        sid = rec["student_id"]
+        bucket = stats_map.setdefault(sid, [0.0, 0.0])
+        bucket[0] += status_credit(rec["status"], policy)
+        bucket[1] += 1.0
+    stats = [{"student_id": sid, "attended": vals[0], "total": vals[1]} for sid, vals in stats_map.items()]
 
     recent_cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
     recent = {
@@ -502,7 +508,7 @@ def check_early_warnings(
     for st in stats:
         sid = st["student_id"]
         total = int(st["total"] or 0)
-        attended = int(st["attended"] or 0)
+        attended = round(float(st["attended"] or 0.0), 2)
         if total < 5 or sid in recent:
             continue
         ratio = attended / total
@@ -512,23 +518,24 @@ def check_early_warnings(
         if not stu:
             continue
         pct = round(ratio * 100, 1)
+        att_fmt = f"{int(attended)}" if float(attended).is_integer() else f"{attended:g}"
         if ratio < threshold:
             subject = f"Attendance Alert: {pct}% (below {target_pct}%)"
             if threshold >= 1.0 - 1e-9:
                 body = (
-                    f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({attended}/{total}), "
+                    f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({att_fmt}/{total}), "
                     f"below the {target_pct}% requirement."
                 )
             else:
                 needed = max(1, math.ceil((threshold * total - attended) / (1 - threshold) - 1e-9))
                 body = (
-                    f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({attended}/{total}). "
+                    f"Hi {stu['name']}, your overall attendance has dropped to {pct}% ({att_fmt}/{total}). "
                     f"Attend the next {needed} consecutive classes to recover to {target_pct}%."
                 )
         else:
             subject = f"Early Warning: Attendance at {pct}% (nearing {target_pct}%)"
             body = (
-                f"Hi {stu['name']}, your overall attendance is {pct}% ({attended}/{total}), "
+                f"Hi {stu['name']}, your overall attendance is {pct}% ({att_fmt}/{total}), "
                 f"close to the {target_pct}% minimum. Avoid missing upcoming lectures."
             )
         ntf_id = new_id("ntf")

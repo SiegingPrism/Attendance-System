@@ -2,6 +2,7 @@ import React from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { X, Printer, Download, AlertTriangle } from 'lucide-react';
 import { exportToCSV } from '../../utils/exportUtils';
+import { computeRecordSummary } from '../../utils/attendanceCalc';
 
 interface DefaulterNoticeModalProps {
   isOpen: boolean;
@@ -9,7 +10,7 @@ interface DefaulterNoticeModalProps {
 }
 
 export const DefaulterNoticeModal: React.FC<DefaulterNoticeModalProps> = ({ isOpen, onClose }) => {
-  const { students, records, minAttendanceThreshold } = useAttendance();
+  const { students, records, minAttendanceThreshold, attendancePolicy } = useAttendance();
 
   if (!isOpen) return null;
 
@@ -25,20 +26,23 @@ export const DefaulterNoticeModal: React.FC<DefaulterNoticeModalProps> = ({ isOp
   const defaulters = students
     .map((stu) => {
       const rs = records.filter((r) => r.student_id === stu.id);
-      const total = rs.length;
-      // Approved leave (EXCUSED) counts as attendance, same as the student's own dashboard.
-      const present = rs.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'EXCUSED').length;
-      const pct = total > 0 ? Math.round((present / total) * 1000) / 10 : 100;
-      const deficit = Math.max(0, Math.ceil((minAttendanceThreshold * total - present) / (1 - minAttendanceThreshold)));
+      const summary = computeRecordSummary(rs, minAttendanceThreshold, attendancePolicy);
+      const total = summary.conducted;
+      const present = summary.attended;
+      const pct = summary.pct;
+      const deficit =
+        minAttendanceThreshold >= 1 - 1e-9
+          ? 0
+          : Math.max(0, Math.ceil((minAttendanceThreshold * total - present) / (1 - minAttendanceThreshold)));
 
       return {
         student: stu,
         total,
         present,
-        absent: Math.max(0, total - present),
+        absent: summary.absent,
         pct,
         deficit,
-        isLow: pct < thresholdPct,
+        isLow: total > 0 && summary.isLow,
       };
     })
     .filter((s) => s.isLow);

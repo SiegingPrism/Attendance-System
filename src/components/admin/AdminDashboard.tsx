@@ -33,7 +33,7 @@ import { getTerminology } from '../../utils/terminology';
 export const AdminDashboard: React.FC = () => {
   const {
     students, facultyList, subjects, classes, records, sessions,
-    addAnnouncement, minAttendanceThreshold, setMinAttendanceThreshold, resetStudentPassword,
+    addAnnouncement, minAttendanceThreshold, attendancePolicy, setMinAttendanceThreshold, resetStudentPassword,
     removeStudent, removeFaculty, removeClass, departments,
     academicTerms, activeTerm, createTerm, updateTerm, closeTerm, activateTerm,
     currentInstitution,
@@ -187,13 +187,13 @@ export const AdminDashboard: React.FC = () => {
 
   const overallStudentStats = students.map((stu) => {
     const rs = activeTermRecords.filter((r) => r.student_id === stu.id);
-    const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold);
+    const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold, attendancePolicy);
     return { student: stu, total: conducted, present: attended, absent, pct, isLow: conducted > 0 && isLow };
   });
 
   const studentStats = students.map((stu) => {
     const rs = scopedRecords.filter((r) => r.student_id === stu.id);
-    const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold);
+    const { conducted, attended, absent, pct, isLow } = computeRecordSummary(rs, minAttendanceThreshold, attendancePolicy);
     return { student: stu, total: conducted, present: attended, absent, pct, isLow: conducted > 0 && isLow };
   });
 
@@ -216,14 +216,16 @@ export const AdminDashboard: React.FC = () => {
   const trendPoints = buildAttendanceTrends(
     scopedRecords.filter((r) => filteredStudentIds.has(r.student_id)),
     14,
+    attendancePolicy,
   );
   const filteredSummary = computeRecordSummary(
     scopedRecords.filter((r) => filteredStudentIds.has(r.student_id)),
     minAttendanceThreshold,
+    attendancePolicy,
   );
   const defaultersList = overallStudentStats.filter((s) => s.isLow);
 
-  const overallSummary = computeRecordSummary(activeTermRecords, minAttendanceThreshold);
+  const overallSummary = computeRecordSummary(activeTermRecords, minAttendanceThreshold, attendancePolicy);
   const collegeAvg = activeTermRecords.length > 0 ? overallSummary.pct : 0;
   const defaulters = defaultersList.length;
 
@@ -279,7 +281,7 @@ export const AdminDashboard: React.FC = () => {
     const deptStudents = students.filter((s) => s.department_id === dept.id);
     const deptIds = new Set(deptStudents.map((s) => s.id));
     const deptRecords = scopedRecords.filter((r) => deptIds.has(r.student_id));
-    const summary = computeRecordSummary(deptRecords, minAttendanceThreshold);
+    const summary = computeRecordSummary(deptRecords, minAttendanceThreshold, attendancePolicy);
     const deptDefaulters = studentStats.filter((s) => deptIds.has(s.student.id) && s.total > 0 && s.isLow).length;
     return { dept, studentCount: deptStudents.length, ...summary, defaulters: deptDefaulters };
   });

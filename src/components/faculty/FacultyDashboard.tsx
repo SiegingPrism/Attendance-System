@@ -19,6 +19,7 @@ import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { SessionRecordsModal } from './SessionRecordsModal';
 import { exportClassMatrixCSV } from '../../utils/exportUtils';
 import { buildFacultyTodayItems } from '../../utils/scheduleUtils';
+import { statusCredit } from '../../utils/attendanceCalc';
 import { Badge } from '../common/Badge';
 import { ProgressBar } from '../common/ProgressBar';
 import { CollegeClass } from '../../types';
@@ -34,7 +35,7 @@ export const FacultyDashboard: React.FC = () => {
     manualUpdateAttendance, removeClass, substitutions,
     lectureOverrides, saveLectureOverride, removeLectureOverride,
     offlineRollCallCount, offlineRollCalls, syncOfflineRollCalls, dismissOfflineRollCall,
-    currentInstitution,
+    currentInstitution, attendancePolicy,
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
 
@@ -120,7 +121,7 @@ export const FacultyDashboard: React.FC = () => {
     const enrolled = getClassEnrolledStudents(classId);
     const rs = records.filter((r) => r.class_id === classId);
     const sessionCount = new Set(rs.map((r) => r.session_id)).size;
-    const attended = rs.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'EXCUSED').length;
+    const attended = rs.reduce((sum, r) => sum + statusCredit(r.status, attendancePolicy), 0);
     const rate = rs.length > 0 ? Math.round((attended / rs.length) * 100) : 0;
     return { total: enrolled.length, rate, sessions: sessionCount };
   };

@@ -13,8 +13,11 @@ const STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 
 /** Edit the attendance of one past lecture without creating a new session. */
 export const SessionRecordsModal: React.FC<SessionRecordsModalProps> = ({ sessionId, onClose }) => {
-  const { sessions, classes, subjects, getClassEnrolledStudents, getSessionAttendanceMap, manualUpdateAttendance } =
+  const { sessions, classes, subjects, getClassEnrolledStudents, getSessionAttendanceMap, manualUpdateAttendance, attendancePolicy } =
     useAttendance();
+  const statusOptions: AttendanceStatus[] = attendancePolicy?.allow_half_day
+    ? ['PRESENT', 'LATE', 'HALF_DAY', 'ABSENT', 'EXCUSED']
+    : STATUSES;
   const session = sessions.find((s) => s.id === sessionId) ?? null;
   const cls = session ? classes.find((c) => c.id === session.class_id) : undefined;
   const subject = cls ? subjects.find((s) => s.id === cls.subject_id) : undefined;
@@ -88,9 +91,9 @@ export const SessionRecordsModal: React.FC<SessionRecordsModalProps> = ({ sessio
                   onChange={(e) => setDraft((d) => ({ ...d, [stu.id]: e.target.value as AttendanceStatus }))}
                 >
                   {st === '' && <option value="">—</option>}
-                  {STATUSES.map((s) => (
+                  {statusOptions.map((s) => (
                     <option key={s} value={s}>
-                      {s.charAt(0) + s.slice(1).toLowerCase()}
+                      {s === 'HALF_DAY' ? 'Half Day' : s.charAt(0) + s.slice(1).toLowerCase()}
                     </option>
                   ))}
                 </select>

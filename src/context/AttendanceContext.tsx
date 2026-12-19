@@ -12,6 +12,7 @@ import {
   AcademicEvent,
   AcademicTerm,
   Announcement,
+  AttendancePolicy,
   AttendanceRecord,
   AttendanceSession,
   AttendanceStatus,
@@ -49,7 +50,7 @@ import {
   removeOfflineRollCall,
   setOfflineRollCallError,
 } from '../utils/offlineQueue';
-import { calculateAttendanceMetrics, filterRecordsByTerm } from '../utils/attendanceCalc';
+import { calculateAttendanceMetrics, filterRecordsByTerm, statusCredit } from '../utils/attendanceCalc';
 
 interface ServerState {
   me: {
@@ -80,6 +81,7 @@ interface ServerState {
   lecture_overrides?: LectureOverride[];
   announcements: Announcement[];
   settings: { min_attendance_threshold: number };
+  attendance_policy?: AttendancePolicy | null;
   institution?: Institution | null;
 }
 
@@ -175,6 +177,7 @@ interface AttendanceContextType {
 
   // Settings
   minAttendanceThreshold: number;
+  attendancePolicy: AttendancePolicy | null;
   setMinAttendanceThreshold: (val: number) => void;
 
   // Sessions & marking
@@ -1085,6 +1088,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [academicTerms]
   );
   const sessionsList = useMemo(() => data?.sessions ?? [], [data]);
+  const attendancePolicy = data?.attendance_policy ?? null;
 
   const getStudentStats = useCallback(
     (studentId: string, termOverride?: AcademicTerm | null) => {
@@ -1100,6 +1104,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       let totalConducted = 0;
       let totalPresent = 0;
+      let totalCredit = 0;
       let totalAbsent = 0;
       let totalExcused = 0;
 
@@ -1112,17 +1117,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         // (absentees included), so records are the conducted count.
         const classRecords = studentRecords.filter((r) => r.class_id === classId);
         const conducted = classRecords.length;
-        const present = classRecords.filter((r) => r.status === 'PRESENT' || r.status === 'LATE').length;
+        const credit = Math.round(classRecords.reduce((sum, r) => sum + statusCredit(r.status, attendancePolicy), 0) * 100) / 100;
+        const present = Math.round(
+          classRecords
+            .filter((r) => r.status !== 'EXCUSED')
+            .reduce((sum, r) => sum + statusCredit(r.status, attendancePolicy), 0) * 100,
+        ) / 100;
         const absent = classRecords.filter((r) => r.status === 'ABSENT').length;
         const excused = classRecords.filter((r) => r.status === 'EXCUSED').length;
 
         totalConducted += conducted;
         totalPresent += present;
+        totalCredit += credit;
         totalAbsent += absent;
         totalExcused += excused;
 
-        // Approved leave counts as attendance credit.
-        const metrics = calculateAttendanceMetrics(present + excused, conducted, minAttendanceThreshold);
+        const metrics = calculateAttendanceMetrics(credit, conducted, minAttendanceThreshold);
         return {
           subject_id: subject?.id || classId,
           subject_name: subject?.name || 'Subject',
@@ -1138,10 +1148,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
       });
 
-      const overallMetrics = calculateAttendanceMetrics(totalPresent + totalExcused, totalConducted, minAttendanceThreshold);
+      const roundedCredit = Math.round(totalCredit * 100) / 100;
+      const overallMetrics = calculateAttendanceMetrics(roundedCredit, totalConducted, minAttendanceThreshold);
       const overall: OverallAttendanceSummary = {
         total_conducted: totalConducted,
-        total_present: totalPresent,
+        total_present: Math.round(totalPresent * 100) / 100,
         total_absent: totalAbsent,
         total_excused: totalExcused,
         percentage: overallMetrics.percentage,
@@ -1151,7 +1162,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
       return { subjectStats, overall };
     },
-    [enrollments, records, classes, subjects, facultyList, minAttendanceThreshold, activeTerm, sessionsList, academicTerms.length]
+    [enrollments, records, classes, subjects, facultyList, minAttendanceThreshold, activeTerm, sessionsList, academicTerms.length, attendancePolicy]
   );
 
   const getClassEnrolledStudents = useCallback(
@@ -1239,6 +1250,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     lectureOverrides: data?.lecture_overrides ?? [],
     announcements: data?.announcements ?? [],
     minAttendanceThreshold,
+    attendancePolicy,
     setMinAttendanceThreshold,
     startAttendanceSession,
     closeAttendanceSession,

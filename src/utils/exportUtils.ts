@@ -1,4 +1,5 @@
-import { Student, AttendanceRecord, CollegeClass, ExtraClassSchedule, LectureOverride, Subject } from '../types';
+import { AttendancePolicy, Student, AttendanceRecord, CollegeClass, ExtraClassSchedule, LectureOverride, Subject } from '../types';
+import { statusCredit } from './attendanceCalc';
 import { localDateString } from './date';
 import { matchesDayOfWeek, parseStartMinutes } from './scheduleUtils';
 
@@ -37,7 +38,8 @@ export function exportClassMatrixCSV(
   courseName: string,
   courseCode: string,
   enrolledStudents: Student[],
-  classRecords: AttendanceRecord[]
+  classRecords: AttendanceRecord[],
+  policy?: AttendancePolicy | null,
 ) {
   // Extract unique dates / session dates
   const dates = Array.from(
@@ -68,7 +70,7 @@ export function exportClassMatrixCSV(
   const rows = enrolledStudents.map((stu) => {
     const studentRecs = classRecords.filter((r) => r.student_id === stu.id);
     const total = studentRecs.length || 1;
-    const presentCount = studentRecs.filter((r) => r.status === 'PRESENT' || r.status === 'LATE').length;
+    const presentCount = Math.round(studentRecs.reduce((sum, r) => sum + statusCredit(r.status, policy), 0) * 100) / 100;
     const pct = studentRecs.length > 0 ? Math.round((presentCount / total) * 100) : 100;
 
     const dateStatuses = dateColumns.map((dateStr) => {
@@ -82,6 +84,8 @@ export function exportClassMatrixCSV(
       if (!match) return '—';
       if (match.status === 'PRESENT') return 'P';
       if (match.status === 'LATE') return 'L';
+      if (match.status === 'HALF_DAY') return 'HD';
+      if (match.status === 'EXCUSED') return 'E';
       return 'A';
     });
 

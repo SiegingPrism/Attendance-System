@@ -1,4 +1,4 @@
-import type { AcademicEvent, AcademicTerm, AttendanceRecord, AttendanceSession, CollegeClass, ExtraClassSchedule } from '../types';
+import type { AcademicEvent, AcademicTerm, AttendancePolicy, AttendanceRecord, AttendanceSession, CollegeClass, ExtraClassSchedule } from '../types';
 
 export function filterRecordsByTerm(
   records: AttendanceRecord[],
@@ -17,13 +17,26 @@ export function filterRecordsByTerm(
   });
 }
 
-export const isAttendedStatus = (status: string): boolean =>
-  status === 'PRESENT' || status === 'LATE' || status === 'EXCUSED';
+export function statusCredit(status: string, policy?: AttendancePolicy | null): number {
+  if (status === 'PRESENT') return 1;
+  if (status === 'HALF_DAY') return policy?.half_day_credit ?? 0.5;
+  if (status === 'LATE') return policy?.late_credit ?? 1;
+  if (status === 'EXCUSED') return (policy?.excused_counts_as_present ?? true) ? 1 : 0;
+  return 0;
+}
 
-export function computeRecordSummary(records: AttendanceRecord[], threshold = 0.75) {
+export const isAttendedStatus = (status: string, policy?: AttendancePolicy | null): boolean =>
+  statusCredit(status, policy) > 0;
+
+export function computeRecordSummary(
+  records: AttendanceRecord[],
+  threshold = 0.75,
+  policy?: AttendancePolicy | null,
+) {
   const conducted = records.length;
-  const attended = records.filter((r) => isAttendedStatus(r.status)).length;
-  const absent = Math.max(0, conducted - attended);
+  const attendedRaw = records.reduce((sum, r) => sum + statusCredit(r.status, policy), 0);
+  const attended = Math.round(attendedRaw * 100) / 100;
+  const absent = Math.max(0, Math.round((conducted - attended) * 100) / 100);
   const metrics = calculateAttendanceMetrics(attended, conducted, threshold);
   return {
     conducted,
@@ -41,14 +54,18 @@ export interface AttendanceTrendPoint {
   pct: number;
 }
 
-export function buildAttendanceTrends(records: AttendanceRecord[], maxPoints = 14): AttendanceTrendPoint[] {
+export function buildAttendanceTrends(
+  records: AttendanceRecord[],
+  maxPoints = 14,
+  policy?: AttendancePolicy | null,
+): AttendanceTrendPoint[] {
   const byDate = new Map<string, { conducted: number; attended: number }>();
   for (const r of records) {
     const day = (r.lecture_at || r.marked_at || '').slice(0, 10);
     if (!day) continue;
     const bucket = byDate.get(day) ?? { conducted: 0, attended: 0 };
     bucket.conducted += 1;
-    if (isAttendedStatus(r.status)) bucket.attended += 1;
+    bucket.attended += statusCredit(r.status, policy);
     byDate.set(day, bucket);
   }
   return Array.from(byDate.entries())
@@ -57,7 +74,7 @@ export function buildAttendanceTrends(records: AttendanceRecord[], maxPoints = 1
     .map(([date, { conducted, attended }]) => ({
       date,
       conducted,
-      attended,
+      attended: Math.round(attended * 100) / 100,
       pct: conducted > 0 ? Math.round((attended / conducted) * 1000) / 10 : 100,
     }));
 }

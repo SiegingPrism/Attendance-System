@@ -56,7 +56,9 @@ def test_phase9_1_policies_and_half_day_credit(server):
     # Create subject, class, student in School & College
     s_sub = ps.post("/api/subjects", json={"name": "Daily Roll", "code": "DAILY-1", "credits": 0, "department_id": "dept-gen", "semester": 5}).json()
     s_cls = ps.post("/api/classes", json={"subject_id": s_sub["id"], "faculty_id": "", "semester": 5, "division": "A", "room": "101", "schedule_time": "08:30", "day_of_week": "MON"}).json()
-    s_stu = ps.post("/api/students", json={"name": "School Kid", "roll_number": "01", "enrollment_number": "PS-01", "semester": 5, "division": "A"}).json()["student"]
+    s_stu_res = ps.post("/api/students", json={"name": "School Kid", "roll_number": "01", "enrollment_number": "PS-01", "semester": 5, "division": "A"}).json()
+    s_stu = s_stu_res["student"]
+    s_stu_pw = s_stu_res["temp_password"]
 
     c_sub = pc.post("/api/subjects", json={"name": "Physics", "code": "PHY-1", "credits": 4, "department_id": "dept-ce", "semester": 3}).json()
     c_cls = pc.post("/api/classes", json={"subject_id": c_sub["id"], "faculty_id": "", "semester": 3, "division": "A", "room": "201", "schedule_time": "09:00", "day_of_week": "MON"}).json()
@@ -82,6 +84,61 @@ def test_phase9_1_policies_and_half_day_credit(server):
     assert summary["overall"]["conducted"] == 4
     assert summary["overall"]["attended"] == 2.0
     assert summary["overall"]["percentage"] == 50.0
+
+    # Verify roll call persisted DAILY session_type and blocks duplicate DAILY on the same class/date.
+    from app.db import transaction
+    with transaction(write=False) as conn:
+        st_row = conn.execute(
+            "SELECT session_type FROM sessions WHERE class_id = ? AND substr(start_time, 1, 10) = '2026-12-15'",
+            (s_cls["id"],),
+        ).fetchone()
+        assert st_row[0] == "DAILY"
+
+    dup_rc = ps.post(
+        "/api/roll-call",
+        json={"class_id": s_cls["id"], "date": "2026-12-15", "topic": "Duplicate", "roster": [{"student_id": s_stu["id"], "status": "PRESENT"}]},
+    )
+    assert dup_rc.status_code == 409, dup_rc.text
+
+    # Verify explicit session_type override ('PERIOD') persists on QR session creation.
+    sess_res = ps.post(
+        "/api/sessions",
+        json={"class_id": s_cls["id"], "mode": "QR", "session_type": "PERIOD", "topic": "Period 2"},
+    )
+    assert sess_res.status_code == 200, sess_res.text
+    assert sess_res.json()["session_type"] == "PERIOD"
+    sess_id = sess_res.json()["id"]
+    with transaction(write=False) as conn:
+        assert conn.execute("SELECT session_type FROM sessions WHERE id = ?", (sess_id,)).fetchone()[0] == "PERIOD"
+
+    # Verify late grace period marks QR check-in as LATE once elapsed time exceeds late_grace_minutes (15m).
+    from datetime import datetime, timedelta
+    old_start = (datetime.now() - timedelta(minutes=30)).isoformat(timespec="seconds")
+    with transaction() as conn:
+        conn.execute("UPDATE sessions SET start_time = ? WHERE id = ?", (old_start, sess_id))
+    qr_payload = ps.get(f"/api/sessions/{sess_id}/qr").json()["payload"]
+    s_client = TestClient(app)
+    assert s_client.post(
+        "/api/auth/login",
+        json={"identifier": s_stu["email"], "password": s_stu_pw, "role": "STUDENT", "institution_code": "POLSCH"},
+    ).status_code == 200
+    s_client.post("/api/auth/change-password", json={"current_password": s_stu_pw, "new_password": "student-new-pass-1"})
+    checkin = s_client.post("/api/attendance/qr", json={"payload": qr_payload})
+    assert checkin.status_code == 200, checkin.text
+    assert checkin.json()["status"] == "LATE"
+    with transaction(write=False) as conn:
+        assert conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess_id, s_stu["id"])).fetchone()[0] == "LATE"
+
+    # Verify early warnings use weighted credit: 1 PRESENT (1.0) + 1 HALF_DAY (0.5) + 2 LATE (1.0) + 1 ABSENT (0.0) = 2.5 / 5 = 50.0%
+    from app.services import check_early_warnings
+    with transaction() as conn:
+        queued = check_early_warnings(conn, s_cls["id"])
+        assert queued == 1
+        ntf = conn.execute(
+            "SELECT subject, body FROM notifications WHERE student_id = ? AND channel = 'EARLY_WARNING' ORDER BY created_at DESC LIMIT 1",
+            (s_stu["id"],),
+        ).fetchone()
+        assert "50.0%" in ntf[0] and "2.5/5" in ntf[1]
 
 
 def test_legacy_sqlite_records_migration_adds_half_day(tmp_path):

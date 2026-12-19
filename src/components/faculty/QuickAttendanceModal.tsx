@@ -17,7 +17,10 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
   onClose,
   initialClass,
 }) => {
-  const { currentFaculty, classes, subjects, getClassEnrolledStudents, markBatchAttendance } = useAttendance();
+  const { currentFaculty, classes, subjects, getClassEnrolledStudents, markBatchAttendance, attendancePolicy } = useAttendance();
+  const statusChoices = attendancePolicy?.allow_half_day
+    ? (['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY'] as const)
+    : (['PRESENT', 'ABSENT', 'LATE'] as const);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -293,13 +296,14 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
 
                         {/* Status Toggle Buttons */}
                         <div style={{ display: 'flex', gap: 2 }}>
-                          {(['PRESENT', 'ABSENT', 'LATE'] as const).map((st) => {
+                          {statusChoices.map((st) => {
                             const isSelected = status === st;
                             return (
                               <button
                                 key={st}
                                 type="button"
                                 onClick={() => handleToggleStudent(stu.id, st)}
+                                title={st === 'HALF_DAY' ? 'Half Day' : st}
                                 style={{
                                   fontSize: '0.6875rem',
                                   fontWeight: isSelected ? 700 : 500,
@@ -311,6 +315,8 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
                                         ? 'var(--green-600)'
                                         : st === 'ABSENT'
                                         ? 'var(--red-600)'
+                                        : st === 'HALF_DAY'
+                                        ? 'var(--blue-600)'
                                         : 'var(--amber-600)'
                                       : 'var(--gray-200)'
                                   }`,
@@ -319,13 +325,15 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
                                       ? 'var(--green-600)'
                                       : st === 'ABSENT'
                                       ? 'var(--red-600)'
+                                      : st === 'HALF_DAY'
+                                      ? 'var(--blue-600)'
                                       : 'var(--amber-600)'
                                     : 'var(--white)',
                                   color: isSelected ? '#ffffff' : 'var(--gray-600)',
                                   cursor: 'pointer',
                                 }}
                               >
-                                {st === 'PRESENT' ? 'P' : st === 'ABSENT' ? 'A' : 'L'}
+                                {st === 'PRESENT' ? 'P' : st === 'ABSENT' ? 'A' : st === 'HALF_DAY' ? 'HD' : 'L'}
                               </button>
                             );
                           })}
