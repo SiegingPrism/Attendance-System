@@ -581,6 +581,71 @@ CREATE TABLE IF NOT EXISTS faculty_leave_requests (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- Phase 9.7: Student & Faculty Document Management (privacy-first)
+CREATE TABLE IF NOT EXISTS document_requirements (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    owner_type TEXT NOT NULL CHECK (owner_type IN ('STUDENT','FACULTY')),
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL CHECK (category IN ('ADMISSION','EMPLOYMENT','IDENTITY','MEDICAL','LEAVE','CONDONATION','OTHER')),
+    is_required INTEGER NOT NULL DEFAULT 1,
+    expires INTEGER NOT NULL DEFAULT 0,
+    retention_days INTEGER,
+    is_sensitive INTEGER NOT NULL DEFAULT 0,
+    requires_consent INTEGER NOT NULL DEFAULT 0,
+    allowed_mime_types TEXT NOT NULL DEFAULT 'application/pdf,image/jpeg,image/png,image/webp',
+    max_size_mb INTEGER NOT NULL DEFAULT 5,
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, owner_type, code)
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    requirement_id TEXT,
+    owner_type TEXT NOT NULL CHECK (owner_type IN ('STUDENT','FACULTY')),
+    owner_id TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('ADMISSION','EMPLOYMENT','IDENTITY','MEDICAL','LEAVE','CONDONATION','OTHER')),
+    title TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    storage_backend TEXT NOT NULL CHECK (storage_backend IN ('PRIVATE_LOCAL','SUPABASE_PRIVATE')),
+    storage_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','VERIFIED','REJECTED','EXPIRED')),
+    reviewer_id TEXT,
+    review_comment TEXT,
+    reviewed_at TEXT,
+    expires_at TEXT,
+    retention_until TEXT,
+    consent_given INTEGER NOT NULL DEFAULT 0,
+    consent_by TEXT,
+    consent_at TEXT,
+    is_sensitive INTEGER NOT NULL DEFAULT 0,
+    linked_entity_type TEXT,
+    linked_entity_id TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    previous_document_id TEXT,
+    deleted_at TEXT,
+    uploaded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS document_access_logs (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('UPLOAD','VIEW','DOWNLOAD','VERIFY','REJECT','RESUBMIT','DELETE','CONSENT_UPDATE')),
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 

@@ -275,7 +275,12 @@ def upsert_cohort_assignment(body: AssignmentIn, actor: Actor = Depends(current_
 
 @router.post("/{assignment_id}/notify-parents")
 def notify_cohort_parents(assignment_id: str, body: ParentNoticeIn, actor: Actor = Depends(current_actor)):
-    """Queue a parent/guardian notice for all students in a Class Teacher's assigned cohort."""
+    """Queue a parent/guardian notice for students with a verified guardian email.
+
+    Never falls back to the student's own email address for private guardian communications.
+    """
+    import json
+
     require_roles(actor, "FACULTY", "ADMIN", "SUPER_ADMIN")
     with transaction() as conn:
         assignment = _select_assignment_row(conn, assignment_id, actor.institution_id)
@@ -284,30 +289,68 @@ def notify_cohort_parents(assignment_id: str, body: ParentNoticeIn, actor: Actor
         if actor.role == "FACULTY":
             if not actor.faculty or actor.faculty["id"] != assignment["faculty_id"]:
                 raise HTTPException(403, "Only the assigned teacher or an admin can send notices for this cohort.")
-        stu_sql = "SELECT id, email FROM students WHERE institution_id = ? AND semester = ? AND UPPER(division) = UPPER(?)"
+        stu_sql = (
+            """SELECT s.id, s.email, sd.details
+               FROM students s
+               LEFT JOIN students_details sd ON sd.person_id = s.id AND sd.institution_id = s.institution_id
+               WHERE s.institution_id = ? AND s.semester = ? AND UPPER(s.division) = UPPER(?)"""
+        )
         stu_params: list = [actor.institution_id, assignment["semester"], assignment["division"]]
         if assignment.get("department_id"):
-            stu_sql += " AND department_id = ?"
+            stu_sql += " AND s.department_id = ?"
             stu_params.append(assignment["department_id"])
         targets = all_rows(conn, stu_sql, tuple(stu_params))
         ts = now_iso()
+        queued = 0
+        skipped = 0
+        deliveries: list[dict] = []
         for stu in targets:
+            guardian_email = ""
+            raw_details = stu.get("details")
+            if raw_details:
+                try:
+                    parsed = json.loads(raw_details) if isinstance(raw_details, str) else raw_details
+                    if isinstance(parsed, dict):
+                        guardian_email = (parsed.get("guardian_email") or "").strip()
+                except (ValueError, TypeError):
+                    guardian_email = ""
+            student_email = (stu.get("email") or "").strip().lower()
+            if not guardian_email or guardian_email.lower() == student_email:
+                err_msg = (
+                    "Missing guardian email address; private notice was not sent to student email."
+                    if not guardian_email
+                    else "Guardian email matches student email; skipped to protect private guardian communication."
+                )
+                conn.execute(
+                    """INSERT INTO notifications
+                       (id, student_id, recipient, channel, subject, body, status, error, created_at, institution_id)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        new_id("ntf"), stu["id"], "", "PARENT_COMMUNICATION",
+                        body.subject.strip(), body.message.strip(), "SKIPPED", err_msg, ts, actor.institution_id,
+                    ),
+                )
+                skipped += 1
+                deliveries.append({"student_id": stu["id"], "status": "SKIPPED", "reason": err_msg})
+                continue
             conn.execute(
                 """INSERT INTO notifications
                    (id, student_id, recipient, channel, subject, body, status, error, created_at, institution_id)
                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    new_id("ntf"), stu["id"], stu["email"], "PARENT_COMMUNICATION",
+                    new_id("ntf"), stu["id"], guardian_email, "PARENT_COMMUNICATION",
                     body.subject.strip(), body.message.strip(), "QUEUED", None, ts, actor.institution_id,
                 ),
             )
+            queued += 1
+            deliveries.append({"student_id": stu["id"], "status": "QUEUED", "recipient": guardian_email})
         log_audit(
             conn,
             actor,
             "COHORT_PARENT_NOTICE",
-            reason=f"Queued {len(targets)} parent notices for Sem/Grade {assignment['semester']}-{assignment['division']}",
+            reason=f"Queued {queued} guardian notices (skipped {skipped} missing guardian contact) for Sem/Grade {assignment['semester']}-{assignment['division']}",
         )
-    return {"ok": True, "queued": len(targets)}
+    return {"ok": True, "queued": queued, "skipped_missing_guardian": skipped, "deliveries": deliveries}
 
 
 @router.delete("/{assignment_id}")

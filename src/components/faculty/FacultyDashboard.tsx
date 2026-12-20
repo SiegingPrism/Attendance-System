@@ -19,6 +19,7 @@ import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { SessionRecordsModal } from './SessionRecordsModal';
 import { FacultyCohortOversightCard } from '../admin/FacultyCohortOversightCard';
 import { FacultyLeaveCard } from './FacultyLeaveCard';
+import { DocumentsPanel } from '../common/DocumentsPanel';
 import { exportClassMatrixCSV } from '../../utils/exportUtils';
 import { buildFacultyTodayItems } from '../../utils/scheduleUtils';
 import { statusCredit } from '../../utils/attendanceCalc';
@@ -307,6 +308,7 @@ export const FacultyDashboard: React.FC = () => {
 
       <FacultyCohortOversightCard />
       <FacultyLeaveCard />
+      <DocumentsPanel ownerType="FACULTY" ownerId={currentFaculty.id} heading="My Employment & Leave Documents" />
 
       {/* ══════════════════════════════════════════════
           TODAY'S LECTURES

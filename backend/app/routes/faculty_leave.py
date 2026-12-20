@@ -79,12 +79,120 @@ def _day_matches(day_str: str, dt: datetime) -> bool:
     return d == wk or d == wk[:3]
 
 
+def faculty_busy_slots_on_date(
+    conn,
+    institution_id: str,
+    faculty_id: str,
+    lecture_date: str,
+    *,
+    exclude_class_id: str | None = None,
+) -> list[dict]:
+    """Return a faculty member's effective busy time slots on a specific calendar date.
+
+    Accounts for:
+    - Regular timetable classes on lecture_date's actual weekday
+    - CANCELLED lecture overrides (removed from date)
+    - RESCHEDULED lecture overrides (removed from original_date, added on new_date with new_schedule_time)
+    - Unconducted extra classes on lecture_date
+    - Active substitutions assigned to faculty_id on lecture_date
+    """
+    dt = datetime.fromisoformat(lecture_date)
+    classes = all_rows(
+        conn,
+        "SELECT id, faculty_id, day_of_week, schedule_time FROM classes WHERE institution_id = ?",
+        (institution_id,),
+    )
+    cls_map = {c["id"]: c for c in classes}
+    overrides = all_rows(
+        conn,
+        "SELECT * FROM lecture_overrides WHERE institution_id = ? AND (original_date = ? OR new_date = ?)",
+        (institution_id, lecture_date, lecture_date),
+    )
+    orig_ov: dict[str, dict] = {}
+    moved_in_ov: list[dict] = []
+    for ov in overrides:
+        if ov.get("original_date") == lecture_date:
+            orig_ov[ov["class_id"]] = ov
+        if ov.get("status") == "RESCHEDULED" and ov.get("new_date") == lecture_date:
+            moved_in_ov.append(ov)
+
+    slots: list[dict] = []
+    # 1. Regular classes matching the actual weekday of lecture_date
+    for c in classes:
+        if c.get("faculty_id") != faculty_id or c["id"] == exclude_class_id:
+            continue
+        ov = orig_ov.get(c["id"])
+        if ov and ov.get("status") in ("CANCELLED", "RESCHEDULED"):
+            continue
+        if _day_matches(c.get("day_of_week") or "", dt):
+            slots.append({"source": "class", "class_id": c["id"], "schedule_time": c.get("schedule_time") or ""})
+
+    # 2. Rescheduled lectures moved onto lecture_date
+    for ov in moved_in_ov:
+        cid = ov["class_id"]
+        if cid == exclude_class_id:
+            continue
+        c = cls_map.get(cid)
+        if not c or c.get("faculty_id") != faculty_id:
+            continue
+        slot_time = ov.get("new_schedule_time") or c.get("schedule_time") or ""
+        slots.append({"source": "rescheduled", "class_id": cid, "schedule_time": slot_time})
+
+    # 3. Unconducted extra classes on lecture_date
+    extra_rows = all_rows(
+        conn,
+        """SELECT class_id, start_time, end_time FROM extra_classes
+           WHERE institution_id = ? AND faculty_id = ? AND date = ? AND is_conducted = 0""",
+        (institution_id, faculty_id, lecture_date),
+    )
+    for ec in extra_rows:
+        slot_time = f"{ec['start_time']} - {ec['end_time']}" if ec.get("end_time") else (ec.get("start_time") or "")
+        slots.append({"source": "extra_class", "class_id": ec["class_id"], "schedule_time": slot_time})
+
+    # 4. Existing substitutions on lecture_date (skipping cancelled target lectures)
+    sub_rows = all_rows(
+        conn,
+        """SELECT sub.class_id, c.schedule_time
+           FROM substitutions sub
+           JOIN classes c ON c.id = sub.class_id
+           WHERE sub.institution_id = ? AND sub.substitute_faculty_id = ? AND sub.date = ?""",
+        (institution_id, faculty_id, lecture_date),
+    )
+    moved_by_cid = {ov["class_id"]: ov for ov in moved_in_ov}
+    for sr in sub_rows:
+        cid = sr["class_id"]
+        if cid == exclude_class_id:
+            continue
+        ov = orig_ov.get(cid)
+        if ov and ov.get("status") == "CANCELLED":
+            continue
+        moved = moved_by_cid.get(cid)
+        slot_time = (moved.get("new_schedule_time") if moved else None) or sr.get("schedule_time") or ""
+        slots.append({"source": "substitution", "class_id": cid, "schedule_time": slot_time})
+
+    return slots
+
+
+def effective_class_time_on_date(conn, institution_id: str, cls: dict, lecture_date: str) -> str:
+    """Resolve the effective schedule time for a class on lecture_date, honoring overrides."""
+    moved = row(
+        conn.execute(
+            """SELECT new_schedule_time FROM lecture_overrides
+               WHERE institution_id = ? AND class_id = ? AND status = 'RESCHEDULED' AND new_date = ?""",
+            (institution_id, cls["id"], lecture_date),
+        ).fetchone()
+    )
+    if moved and moved.get("new_schedule_time"):
+        return moved["new_schedule_time"]
+    return cls.get("schedule_time") or ""
+
+
 def _suggest_for_class_date(conn, institution_id: str, cls: dict, lecture_date: str) -> list[dict]:
-    """Rank available substitutes: conflict-free, not on leave, same dept, lowest workload."""
+    """Rank available substitutes: conflict-free on actual lecture_date, not on leave, same dept, lowest workload."""
     subject = row(conn.execute("SELECT department_id FROM subjects WHERE id = ?", (cls["subject_id"],)).fetchone())
     target_dept = subject.get("department_id") if subject else None
     all_fac = all_rows(conn, "SELECT * FROM faculty WHERE institution_id = ?", (institution_id,))
-    all_classes = all_rows(conn, "SELECT id, faculty_id, day_of_week, schedule_time FROM classes WHERE institution_id = ?", (institution_id,))
+    all_classes = all_rows(conn, "SELECT id, faculty_id FROM classes WHERE institution_id = ?", (institution_id,))
     on_leave_ids = {
         r["faculty_id"]
         for r in all_rows(
@@ -93,42 +201,22 @@ def _suggest_for_class_date(conn, institution_id: str, cls: dict, lecture_date: 
             (institution_id, lecture_date, lecture_date),
         )
     }
-    target_time = cls.get("schedule_time") or ""
-    target_day = cls.get("day_of_week") or ""
-    sub_busy_ids: set[str] = set()
-    for r in all_rows(
-        conn,
-        """SELECT sub.substitute_faculty_id, c.day_of_week, c.schedule_time
-           FROM substitutions sub
-           JOIN classes c ON c.id = sub.class_id
-           WHERE sub.institution_id = ? AND sub.date = ?""",
-        (institution_id, lecture_date),
-    ):
-        if times_overlap(r.get("schedule_time"), target_time):
-            sub_busy_ids.add(r["substitute_faculty_id"])
-
+    target_time = effective_class_time_on_date(conn, institution_id, cls, lecture_date)
     class_count: dict[str, int] = {}
-    conflict_ids: set[str] = set()
     for c in all_classes:
         fid = c.get("faculty_id")
-        if not fid:
-            continue
-        class_count[fid] = class_count.get(fid, 0) + 1
-        if (
-            c["id"] != cls["id"]
-            and (c.get("day_of_week") or "").strip().lower()[:3] == target_day.strip().lower()[:3]
-            and times_overlap(c.get("schedule_time"), target_time)
-        ):
-            conflict_ids.add(fid)
+        if fid:
+            class_count[fid] = class_count.get(fid, 0) + 1
 
     suggestions = []
     for f in all_fac:
         fid = f["id"]
         if fid == cls.get("faculty_id"):
             continue
-        on_leave = fid in on_leave_ids
-        has_conflict = fid in conflict_ids or fid in sub_busy_ids
-        if on_leave or has_conflict:
+        if fid in on_leave_ids:
+            continue
+        busy_slots = faculty_busy_slots_on_date(conn, institution_id, fid, lecture_date, exclude_class_id=cls["id"])
+        if any(times_overlap(s.get("schedule_time"), target_time) for s in busy_slots):
             continue
         same_dept = bool(target_dept and f.get("department_id") == target_dept)
         suggestions.append({

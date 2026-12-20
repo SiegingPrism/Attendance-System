@@ -387,26 +387,18 @@ def assign_substitute(body: SubstitutionIn, actor: Actor = Depends(current_actor
         ).fetchone()
         if on_leave:
             raise HTTPException(409, f"{sub_fac['name']} is on approved leave on {body.date}.")
-        from .faculty_leave import times_overlap
-        target_day = (cls.get("day_of_week") or "").strip().lower()[:3]
-        target_time = cls.get("schedule_time") or ""
+        from .faculty_leave import effective_class_time_on_date, faculty_busy_slots_on_date, times_overlap
+        target_time = effective_class_time_on_date(conn, actor.institution_id, cls, body.date)
         if target_time:
-            for other in all_rows(
-                conn,
-                "SELECT id, day_of_week, schedule_time FROM classes WHERE institution_id = ? AND faculty_id = ? AND id != ?",
-                (actor.institution_id, sub_fac["id"], cls["id"]),
-            ):
-                if (other.get("day_of_week") or "").strip().lower()[:3] == target_day and times_overlap(other.get("schedule_time"), target_time):
-                    raise HTTPException(409, f"{sub_fac['name']} has an overlapping class on {body.date} ({other.get('schedule_time')}).")
-            for other_sub in all_rows(
-                conn,
-                """SELECT c.schedule_time FROM substitutions sub
-                   JOIN classes c ON c.id = sub.class_id
-                   WHERE sub.institution_id = ? AND sub.substitute_faculty_id = ? AND sub.date = ?""",
-                (actor.institution_id, sub_fac["id"], body.date),
-            ):
-                if times_overlap(other_sub.get("schedule_time"), target_time):
-                    raise HTTPException(409, f"{sub_fac['name']} is already substituting at an overlapping time on {body.date}.")
+            busy_slots = faculty_busy_slots_on_date(
+                conn, actor.institution_id, sub_fac["id"], body.date, exclude_class_id=cls["id"]
+            )
+            for slot in busy_slots:
+                if times_overlap(slot.get("schedule_time"), target_time):
+                    raise HTTPException(
+                        409,
+                        f"{sub_fac['name']} has a scheduling conflict ({slot['source']}) on {body.date} ({slot.get('schedule_time')}).",
+                    )
         entry = {
             "id": new_id("sub"),
             "class_id": cls["id"],

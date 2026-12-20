@@ -17,6 +17,7 @@ import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { StudentSyllabusCard } from './StudentSyllabusCard';
 import { StudentBatchesCard } from './StudentBatchesCard';
 import { StudentEligibilityCard } from './StudentEligibilityCard';
+import { DocumentsPanel } from '../common/DocumentsPanel';
 import { FaceEnrollmentModal } from './FaceEnrollmentModal';
 import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
@@ -1061,6 +1062,7 @@ export const StudentDashboard: React.FC = () => {
       </div>
 
       <StudentEligibilityCard />
+      <DocumentsPanel ownerType="STUDENT" ownerId={currentStudent.id} heading="My Admission & Supporting Documents" />
       <StudentBatchesCard />
       <StudentSyllabusCard />
 
