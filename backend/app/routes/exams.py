@@ -223,7 +223,7 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
                     component_recovery[ck] = comp_need
                     failed_components.append(f"{ck} ({round((cb['credit'] / cb['conducted']) * 100, 1)}% < {round(comp_thresholds[ck] * 100)}%, +{comp_need} needed)")
         if component_recovery:
-            needed = max(needed, max(component_recovery.values()))
+            needed = max(needed, sum(component_recovery.values()))
 
         dec_row = existing_decisions.get(sid)
         if dec_row and dec_row["decision"] in ("CONDONED", "DETAINED", "ELIGIBLE", "PENDING_REVIEW"):

@@ -64,3 +64,38 @@ def test_phase9_6_faculty_leave_and_substitute_suggestions(server):
     # Cross-institution isolation
     assert ot.get("/api/faculty-leave").json()["requests"] == []
     assert ot.put(f"/api/faculty-leave/{lv['id']}/review", json={"action": "REJECT"}).status_code == 404
+
+    # Phase 9.6.1 regression: partially overlapping lectures (10:00-11:00 vs 10:30-11:30) exclude substitute
+    f4 = ad.post("/api/faculty", json={"name": "Prof Partial", "email": "f4@lvcol.edu", "employee_id": "F-04", "department_id": dept, "designation": "Professor"}).json()["faculty"]
+    c_main = ad.post("/api/classes", json={"subject_id": sub["id"], "faculty_id": f3["id"], "semester": 3, "division": "C", "room": "201", "schedule_time": "10:00 AM - 11:00 AM", "day_of_week": "Tuesday"}).json()
+    ad.post("/api/classes", json={"subject_id": sub["id"], "faculty_id": f4["id"], "semester": 3, "division": "D", "room": "202", "schedule_time": "10:30 AM - 11:30 AM", "day_of_week": "Tuesday"})
+    tue_sugs = [s["faculty_id"] for s in ad.get("/api/faculty-leave/suggest-substitutes", params={"class_id": c_main["id"], "date": "2026-12-22"}).json()["suggestions"]]
+    assert f4["id"] not in tue_sugs
+
+    # Phase 9.6.1 regression: faculty on approved leave cannot receive substitute assignment (409)
+    assert ad.post("/api/substitutions", json={"class_id": c_main["id"], "substitute_faculty_id": f1["id"], "date": "2026-12-21"}).status_code == 409
+    # Partial overlap substitute rejected (409)
+    assert ad.post("/api/substitutions", json={"class_id": c_main["id"], "substitute_faculty_id": f4["id"], "date": "2026-12-22"}).status_code == 409
+
+    # Phase 9.6.1 regression: cancelled lecture excluded & rescheduled lecture uses new_date
+    fc3_res = ad.post("/api/faculty", json={"name": "Prof Cancel", "email": "f5@lvcol.edu", "employee_id": "F-05", "department_id": dept, "designation": "Professor"}).json()
+    f5, f5_pw = fc3_res["faculty"], fc3_res["temp_password"]
+    c_can = ad.post("/api/classes", json={"subject_id": sub["id"], "faculty_id": f5["id"], "semester": 3, "division": "E", "room": "301", "schedule_time": "09:00 AM - 10:00 AM", "day_of_week": "Wednesday"}).json()
+    ad.post("/api/lecture-overrides", json={"class_id": c_can["id"], "original_date": "2026-12-23", "status": "CANCELLED", "reason": "Seminar"})
+    fc5 = TestClient(app)
+    assert fc5.post("/api/auth/login", json={"identifier": "f5@lvcol.edu", "password": f5_pw, "role": "FACULTY", "institution_code": "LVCOL"}).status_code == 200
+    fc5.post("/api/auth/change-password", json={"current_password": f5_pw, "new_password": "new-fac-password-5"})
+    lv5 = fc5.post("/api/faculty-leave", json={"leave_type": "CASUAL", "start_date": "2026-12-23", "end_date": "2026-12-23", "reason": "Travel"}).json()
+    rev5 = ad.put(f"/api/faculty-leave/{lv5['id']}/review", json={"action": "APPROVE"})
+    assert rev5.status_code == 200
+    assert rev5.json()["impacted_classes"] == []
+
+    # Phase 9.6.1 regression: flush_queued_alerts processes FACULTY_LEAVE_STATUS notifications
+    from unittest.mock import patch
+    from app.db import transaction
+    from app.services import flush_queued_alerts
+    with patch("app.services.settings.smtp_host", "smtp.test.local"), patch("app.services.deliver_alert", return_value=("SENT", None)):
+        flush_queued_alerts()
+    with transaction(write=False) as conn:
+        statuses = [r[0] for r in conn.execute("SELECT status FROM notifications WHERE channel = 'FACULTY_LEAVE_STATUS'").fetchall()]
+    assert statuses and all(s == "SENT" for s in statuses)

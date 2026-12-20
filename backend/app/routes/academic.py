@@ -378,6 +378,35 @@ def assign_substitute(body: SubstitutionIn, actor: Actor = Depends(current_actor
             raise HTTPException(404, "Substitute faculty not found.")
         if sub_fac["id"] == cls["faculty_id"]:
             raise HTTPException(400, "Substitute faculty must be different from the assigned faculty.")
+        # Re-validate approved leave and overlapping schedule before saving substitution.
+        on_leave = conn.execute(
+            """SELECT 1 FROM faculty_leave_requests
+               WHERE institution_id = ? AND faculty_id = ? AND status = 'APPROVED'
+                 AND start_date <= ? AND end_date >= ?""",
+            (actor.institution_id, sub_fac["id"], body.date, body.date),
+        ).fetchone()
+        if on_leave:
+            raise HTTPException(409, f"{sub_fac['name']} is on approved leave on {body.date}.")
+        from .faculty_leave import times_overlap
+        target_day = (cls.get("day_of_week") or "").strip().lower()[:3]
+        target_time = cls.get("schedule_time") or ""
+        if target_time:
+            for other in all_rows(
+                conn,
+                "SELECT id, day_of_week, schedule_time FROM classes WHERE institution_id = ? AND faculty_id = ? AND id != ?",
+                (actor.institution_id, sub_fac["id"], cls["id"]),
+            ):
+                if (other.get("day_of_week") or "").strip().lower()[:3] == target_day and times_overlap(other.get("schedule_time"), target_time):
+                    raise HTTPException(409, f"{sub_fac['name']} has an overlapping class on {body.date} ({other.get('schedule_time')}).")
+            for other_sub in all_rows(
+                conn,
+                """SELECT c.schedule_time FROM substitutions sub
+                   JOIN classes c ON c.id = sub.class_id
+                   WHERE sub.institution_id = ? AND sub.substitute_faculty_id = ? AND sub.date = ?""",
+                (actor.institution_id, sub_fac["id"], body.date),
+            ):
+                if times_overlap(other_sub.get("schedule_time"), target_time):
+                    raise HTTPException(409, f"{sub_fac['name']} is already substituting at an overlapping time on {body.date}.")
         entry = {
             "id": new_id("sub"),
             "class_id": cls["id"],
