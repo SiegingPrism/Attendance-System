@@ -1043,6 +1043,7 @@ CREATE TABLE IF NOT EXISTS monthly_report_deliveries (
     institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
     student_id TEXT NOT NULL,
     guardian_email TEXT,
+    notification_id TEXT,
     status TEXT NOT NULL CHECK (status IN ('QUEUED','SENT','SKIPPED_UNVERIFIED','FAILED')),
     error TEXT,
     pdf_sha256 TEXT,

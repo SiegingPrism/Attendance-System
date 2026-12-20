@@ -152,29 +152,34 @@ def request_guardian_verification(body: GuardianVerifyRequestIn, actor: Actor = 
             ),
         )
         log_audit(conn, actor, "GUARDIAN_VERIFICATION_REQUESTED", reason=f"Student {stu['id']} -> {email_clean}")
-    return {"id": vid, "student_id": stu["id"], "guardian_email": email_clean, "status": "PENDING", "expires_at": exp, "verification_token": raw_token}
+    # Never return raw verification_token to the caller; it is delivered only to the guardian's inbox.
+    return {"id": vid, "student_id": stu["id"], "guardian_email": email_clean, "status": "PENDING", "expires_at": exp}
 
 
 @router.post("/guardian-verifications/confirm")
 def confirm_guardian_verification(body: GuardianVerifyConfirmIn):
-    """Confirm guardian email ownership with the single-use verification token."""
+    """Atomically confirm guardian email ownership with the single-use verification token."""
     th = _hash_token(body.token.strip())
     ts = now_iso()
     with transaction() as conn:
         gv = row(
             conn.execute(
-                "SELECT * FROM guardian_verifications WHERE token_hash = ? AND status = 'PENDING'",
+                "SELECT * FROM guardian_verifications WHERE token_hash = ?",
                 (th,),
             ).fetchone()
         )
         if not gv:
-            raise HTTPException(404, "Invalid or already used verification token.")
+            raise HTTPException(404, "Invalid verification token.")
         if gv["expires_at"] < ts:
             raise HTTPException(410, "Verification token has expired.")
-        conn.execute(
-            "UPDATE guardian_verifications SET status = 'VERIFIED', verified_at = ? WHERE id = ?",
-            (ts, gv["id"]),
+        cur = conn.execute(
+            """UPDATE guardian_verifications
+               SET status = 'VERIFIED', verified_at = ?
+               WHERE id = ? AND status = 'PENDING' AND expires_at >= ?""",
+            (ts, gv["id"], ts),
         )
+        if cur.rowcount != 1:
+            raise HTTPException(409, "Verification token has already been used or revoked.")
         # Keep students_details.guardian_email in sync for convenience
         sd = row(conn.execute("SELECT details FROM students_details WHERE person_id = ? AND institution_id = ?", (gv["student_id"], gv["institution_id"])).fetchone())
         if sd:
@@ -312,120 +317,155 @@ def save_schedule(body: ScheduleIn, actor: Actor = Depends(current_actor)):
 # ── Batch Generation, Approval, Distribution & PDF ───────────────────────────
 
 
+def _generate_batch_in_conn(
+    conn,
+    institution_id: str,
+    department_id: str | None,
+    report_month: str,
+) -> tuple[str, dict] | None:
+    """Create one DRAFT monthly report batch for (institution, scope, month) if missing.
+
+    Returns (batch_id, summary) when created, or None if a batch already exists.
+    """
+    skey = _scope_key(department_id)
+    dup = conn.execute(
+        "SELECT 1 FROM monthly_report_batches WHERE institution_id = ? AND scope_key = ? AND report_month = ?",
+        (institution_id, skey, report_month),
+    ).fetchone()
+    if dup:
+        return None
+    start_date, end_date = _month_bounds(report_month)
+    threshold = float(get_institution_threshold(conn, institution_id))
+    stu_sql = "SELECT id, name, roll_number, enrollment_number, department_id, semester, division FROM students WHERE institution_id = ?"
+    stu_params: list = [institution_id]
+    if department_id:
+        stu_sql += " AND department_id = ?"
+        stu_params.append(department_id)
+    students = all_rows(conn, stu_sql, tuple(stu_params))
+
+    recs = all_rows(
+        conn,
+        """SELECT r.student_id, r.status, sess.start_time
+           FROM records r
+           JOIN sessions sess ON sess.id = r.session_id
+           WHERE sess.institution_id = ? AND sess.status = 'CLOSED'
+             AND substr(sess.start_time, 1, 10) BETWEEN ? AND ?""",
+        (institution_id, start_date, end_date),
+    )
+    rec_by_stu: dict[str, list[str]] = {}
+    for r in recs:
+        rec_by_stu.setdefault(r["student_id"], []).append(r["status"])
+
+    marks = all_rows(
+        conn,
+        """SELECT m.student_id, m.total_marks, m.max_marks, m.grade, m.is_pass
+           FROM exam_marks m
+           JOIN exam_assessments ea ON ea.id = m.assessment_id
+           JOIN exam_results_status ers ON ers.exam_id = ea.exam_id
+           WHERE m.institution_id = ? AND ers.status = 'PUBLISHED'""",
+        (institution_id,),
+    )
+    marks_by_stu: dict[str, list[dict]] = {}
+    for m in marks:
+        marks_by_stu.setdefault(m["student_id"], []).append(m)
+
+    fac_sql = "SELECT id, name, employee_id FROM faculty WHERE institution_id = ?"
+    fac_params: list = [institution_id]
+    if department_id:
+        fac_sql += " AND department_id = ?"
+        fac_params.append(department_id)
+    fac_rows = all_rows(conn, fac_sql, tuple(fac_params))
+    sess_counts = {
+        r["faculty_id"]: int(r["cnt"])
+        for r in all_rows(
+            conn,
+            """SELECT c.faculty_id, COUNT(sess.id) AS cnt
+               FROM sessions sess
+               JOIN classes c ON c.id = sess.class_id
+               WHERE sess.institution_id = ? AND sess.status = 'CLOSED'
+                 AND substr(sess.start_time, 1, 10) BETWEEN ? AND ?
+               GROUP BY c.faculty_id""",
+            (institution_id, start_date, end_date),
+        )
+    }
+
+    student_summaries: list[dict] = []
+    at_risk = 0
+    for s in students:
+        statuses = rec_by_stu.get(s["id"], [])
+        conducted = len(statuses)
+        credit = sum(status_credit(st) for st in statuses)
+        att_pct = round((credit / conducted) * 100.0, 2) if conducted > 0 else None
+        if att_pct is not None and att_pct < threshold:
+            at_risk += 1
+        sm = marks_by_stu.get(s["id"], [])
+        tot_obt = sum(float(x["total_marks"]) for x in sm)
+        tot_max = sum(float(x["max_marks"]) for x in sm)
+        acad_pct = round((tot_obt / tot_max) * 100.0, 2) if tot_max > 0 else None
+        student_summaries.append({
+            "student_id": s["id"],
+            "name": s["name"],
+            "enrollment_number": s["enrollment_number"],
+            "conducted": conducted,
+            "attendance_percentage": att_pct,
+            "at_risk": bool(att_pct is not None and att_pct < threshold),
+            "published_subjects": len(sm),
+            "academic_percentage": acad_pct,
+        })
+
+    summary = {
+        "report_month": report_month,
+        "threshold": threshold,
+        "total_students": len(students),
+        "at_risk_students": at_risk,
+        "students": student_summaries,
+        "faculty_workload": [
+            {"faculty_id": f["id"], "name": f["name"], "sessions_conducted": sess_counts.get(f["id"], 0)}
+            for f in fac_rows
+        ],
+    }
+    bid = new_id("mrb")
+    ts = now_iso()
+    conn.execute(
+        """INSERT INTO monthly_report_batches
+           (id, institution_id, scope_key, department_id, report_month, status, summary_json, created_at)
+           VALUES (?,?,?,?,?, 'DRAFT', ?, ?)""",
+        (bid, institution_id, skey, department_id, report_month, json.dumps(summary), ts),
+    )
+    return bid, summary
+
+
+def run_due_monthly_report_schedules(today: datetime | None = None) -> int:
+    """Generate DRAFT monthly report batches for enabled schedules due on or before today.
+
+    Leaves approval and distribution strictly to the admin approval flow.
+    """
+    ref = today or datetime.now()
+    report_month = ref.strftime("%Y-%m")
+    created_count = 0
+    with transaction() as conn:
+        due = all_rows(
+            conn,
+            "SELECT * FROM monthly_report_schedules WHERE enabled = 1 AND day_of_month <= ?",
+            (ref.day,),
+        )
+        for sch in due:
+            res = _generate_batch_in_conn(conn, sch["institution_id"], sch.get("department_id"), report_month)
+            if res is not None:
+                created_count += 1
+    return created_count
+
+
 @router.post("/generate")
 def generate_monthly_report(body: GenerateBatchIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "reports.view")
     skey = _scope_key(actor.department_id)
-    start_date, end_date = _month_bounds(body.report_month)
     with transaction() as conn:
-        dup = conn.execute(
-            "SELECT 1 FROM monthly_report_batches WHERE institution_id = ? AND scope_key = ? AND report_month = ?",
-            (actor.institution_id, skey, body.report_month),
-        ).fetchone()
-        if dup:
+        res = _generate_batch_in_conn(conn, actor.institution_id, actor.department_id, body.report_month)
+        if res is None:
             raise HTTPException(409, f"Monthly report batch for {body.report_month} already exists.")
-
-        threshold = float(get_institution_threshold(conn, actor.institution_id))
-        stu_sql = "SELECT id, name, roll_number, enrollment_number, department_id, semester, division FROM students WHERE institution_id = ?"
-        stu_params: list = [actor.institution_id]
-        if actor.department_id:
-            stu_sql += " AND department_id = ?"
-            stu_params.append(actor.department_id)
-        students = all_rows(conn, stu_sql, tuple(stu_params))
-
-        # Attendance records inside report month (closed sessions only)
-        recs = all_rows(
-            conn,
-            """SELECT r.student_id, r.status, sess.start_time
-               FROM records r
-               JOIN sessions sess ON sess.id = r.session_id
-               WHERE sess.institution_id = ? AND sess.status = 'CLOSED'
-                 AND substr(sess.start_time, 1, 10) BETWEEN ? AND ?""",
-            (actor.institution_id, start_date, end_date),
-        )
-        rec_by_stu: dict[str, list[str]] = {}
-        for r in recs:
-            rec_by_stu.setdefault(r["student_id"], []).append(r["status"])
-
-        # Published marks summary per student
-        marks = all_rows(
-            conn,
-            """SELECT m.student_id, m.total_marks, m.max_marks, m.grade, m.is_pass
-               FROM exam_marks m
-               JOIN exam_assessments ea ON ea.id = m.assessment_id
-               JOIN exam_results_status ers ON ers.exam_id = ea.exam_id
-               WHERE m.institution_id = ? AND ers.status = 'PUBLISHED'""",
-            (actor.institution_id,),
-        )
-        marks_by_stu: dict[str, list[dict]] = {}
-        for m in marks:
-            marks_by_stu.setdefault(m["student_id"], []).append(m)
-
-        # Faculty workload summary
-        fac_sql = "SELECT id, name, employee_id FROM faculty WHERE institution_id = ?"
-        fac_params: list = [actor.institution_id]
-        if actor.department_id:
-            fac_sql += " AND department_id = ?"
-            fac_params.append(actor.department_id)
-        fac_rows = all_rows(conn, fac_sql, tuple(fac_params))
-        sess_counts = {
-            r["faculty_id"]: int(r["cnt"])
-            for r in all_rows(
-                conn,
-                """SELECT c.faculty_id, COUNT(sess.id) AS cnt
-                   FROM sessions sess
-                   JOIN classes c ON c.id = sess.class_id
-                   WHERE sess.institution_id = ? AND sess.status = 'CLOSED'
-                     AND substr(sess.start_time, 1, 10) BETWEEN ? AND ?
-                   GROUP BY c.faculty_id""",
-                (actor.institution_id, start_date, end_date),
-            )
-        }
-
-        student_summaries: list[dict] = []
-        at_risk = 0
-        for s in students:
-            statuses = rec_by_stu.get(s["id"], [])
-            conducted = len(statuses)
-            credit = sum(status_credit(st) for st in statuses)
-            att_pct = round((credit / conducted) * 100.0, 2) if conducted > 0 else None
-            if att_pct is not None and att_pct < threshold:
-                at_risk += 1
-            sm = marks_by_stu.get(s["id"], [])
-            tot_obt = sum(float(x["total_marks"]) for x in sm)
-            tot_max = sum(float(x["max_marks"]) for x in sm)
-            acad_pct = round((tot_obt / tot_max) * 100.0, 2) if tot_max > 0 else None
-            student_summaries.append({
-                "student_id": s["id"],
-                "name": s["name"],
-                "enrollment_number": s["enrollment_number"],
-                "conducted": conducted,
-                "attendance_percentage": att_pct,
-                "at_risk": bool(att_pct is not None and att_pct < threshold),
-                "published_subjects": len(sm),
-                "academic_percentage": acad_pct,
-            })
-
-        summary = {
-            "report_month": body.report_month,
-            "threshold": threshold,
-            "total_students": len(students),
-            "at_risk_students": at_risk,
-            "students": student_summaries,
-            "faculty_workload": [
-                {"faculty_id": f["id"], "name": f["name"], "sessions_conducted": sess_counts.get(f["id"], 0)}
-                for f in fac_rows
-            ],
-        }
-        bid = new_id("mrb")
-        ts = now_iso()
-        conn.execute(
-            """INSERT INTO monthly_report_batches
-               (id, institution_id, scope_key, department_id, report_month, status, summary_json, created_at)
-               VALUES (?,?,?,?,?, 'DRAFT', ?, ?)""",
-            (bid, actor.institution_id, skey, actor.department_id, body.report_month, json.dumps(summary), ts),
-        )
+        bid, summary = res
         log_audit(conn, actor, "MONTHLY_REPORT_GENERATED", reason=f"{body.report_month} (scope={skey})")
     return {"id": bid, "report_month": body.report_month, "status": "DRAFT", "summary": summary}
 
@@ -524,18 +564,19 @@ def distribute_batch(batch_id: str, actor: Actor = Depends(current_actor)):
                 f"Published Academic %: {s['academic_percentage']}%" if s["academic_percentage"] is not None else "Published Academic %: N/A",
             ])
             sha = hashlib.sha256(pdf_bytes).hexdigest()
+            ntf_id = new_id("ntf")
             conn.execute(
                 """INSERT INTO monthly_report_deliveries
-                   (id, batch_id, institution_id, student_id, guardian_email, status, error, pdf_sha256, created_at, updated_at)
-                   VALUES (?,?,?,?,?, 'QUEUED', NULL, ?, ?, ?)""",
-                (new_id("mrd"), batch_id, actor.institution_id, sid, g_email, sha, ts, ts),
+                   (id, batch_id, institution_id, student_id, guardian_email, notification_id, status, error, pdf_sha256, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?, 'QUEUED', NULL, ?, ?, ?)""",
+                (new_id("mrd"), batch_id, actor.institution_id, sid, g_email, ntf_id, sha, ts, ts),
             )
             conn.execute(
                 """INSERT INTO notifications
                    (id, student_id, recipient, channel, subject, body, status, error, created_at, institution_id)
                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    new_id("ntf"), sid, g_email, "MONTHLY_REPORT",
+                    ntf_id, sid, g_email, "MONTHLY_REPORT",
                     f"Monthly Progress Report — {b['report_month']}",
                     f"Monthly attendance & academic report for {s['name']} ({b['report_month']}) is ready in the Parent Portal. (Attendance: {s['attendance_percentage']}%, Academic: {s['academic_percentage']}%)",
                     "QUEUED", None, ts, actor.institution_id,
@@ -568,14 +609,26 @@ def retry_delivery(delivery_id: str, actor: Actor = Depends(current_actor)):
             raise HTTPException(403, "Outside your department.")
         if d["status"] != "FAILED":
             raise HTTPException(409, "Only FAILED deliveries can be retried.")
+        # Recheck that the guardian email is still verified before queueing a retry
+        gv_ok = conn.execute(
+            """SELECT 1 FROM guardian_verifications
+               WHERE institution_id = ? AND student_id = ? AND LOWER(guardian_email) = LOWER(?) AND status = 'VERIFIED'""",
+            (actor.institution_id, d["student_id"], (d.get("guardian_email") or "").strip()),
+        ).fetchone()
+        if not gv_ok:
+            raise HTTPException(409, "Guardian email is no longer verified; cannot retry confidential report delivery.")
         ts = now_iso()
-        conn.execute("UPDATE monthly_report_deliveries SET status = 'QUEUED', error = NULL, updated_at = ? WHERE id = ?", (ts, delivery_id))
+        ntf_id = new_id("ntf")
+        conn.execute(
+            "UPDATE monthly_report_deliveries SET notification_id = ?, status = 'QUEUED', error = NULL, updated_at = ? WHERE id = ?",
+            (ntf_id, ts, delivery_id),
+        )
         conn.execute(
             """INSERT INTO notifications
                (id, student_id, recipient, channel, subject, body, status, error, created_at, institution_id)
                VALUES (?,?,?,?,?,?,?,?,?,?)""",
             (
-                new_id("ntf"), d["student_id"], d["guardian_email"], "MONTHLY_REPORT",
+                ntf_id, d["student_id"], d["guardian_email"], "MONTHLY_REPORT",
                 f"Monthly Progress Report — {d['report_month']} (Retry)",
                 f"Monthly progress report for {d['student_name']} ({d['report_month']}) is available in the Parent Portal.",
                 "QUEUED", None, ts, actor.institution_id,

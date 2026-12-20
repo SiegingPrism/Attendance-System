@@ -30,6 +30,10 @@ def _alert_recovery_worker(stop_event: threading.Event, interval_seconds: int = 
             documents.purge_expired_retention_documents()
         except Exception:  # noqa: BLE001
             pass
+        try:
+            monthly_reports.run_due_monthly_report_schedules()
+        except Exception:  # noqa: BLE001
+            pass
         if stop_event.wait(interval_seconds):
             break
 

@@ -639,6 +639,21 @@ def flush_queued_alerts(pending: list[dict[str, Any]] | None = None, *, claim_tt
             )
             if cur.rowcount != 1:
                 continue
+            # Recheck guardian email ownership before sending any confidential monthly report.
+            if item.get("channel") == "MONTHLY_REPORT":
+                gv_ok = conn.execute(
+                    """SELECT 1 FROM guardian_verifications
+                       WHERE student_id = ? AND LOWER(guardian_email) = LOWER(?) AND status = 'VERIFIED'""",
+                    (item["student_id"], (item["email"] or "").strip()),
+                ).fetchone()
+                if not gv_ok:
+                    err_msg = "Guardian email is no longer verified; delivery skipped."
+                    conn.execute("UPDATE notifications SET status = 'SKIPPED', error = ? WHERE id = ?", (err_msg, item["id"]))
+                    conn.execute(
+                        "UPDATE monthly_report_deliveries SET status = 'SKIPPED_UNVERIFIED', error = ?, updated_at = ? WHERE notification_id = ?",
+                        (err_msg, claim_time, item["id"]),
+                    )
+                    continue
         status, error = deliver_alert(
             item["email"],
             item["subject"],
@@ -649,6 +664,11 @@ def flush_queued_alerts(pending: list[dict[str, Any]] | None = None, *, claim_tt
         )
         with transaction() as conn:
             conn.execute("UPDATE notifications SET status = ?, error = ? WHERE id = ?", (status, error, item["id"]))
+            if item.get("channel") == "MONTHLY_REPORT":
+                conn.execute(
+                    "UPDATE monthly_report_deliveries SET status = ?, error = ?, updated_at = ? WHERE notification_id = ?",
+                    (status, error, now_iso(), item["id"]),
+                )
 
 
 def close_session(
