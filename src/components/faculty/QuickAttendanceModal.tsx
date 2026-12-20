@@ -264,7 +264,28 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
               {classBatches.length > 0 && (
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Batch Scope</label>
-                  <select className="form-select" value={selectedBatchId} onChange={(e) => setSelectedBatchId(e.target.value)}>
+                  <select
+                    className="form-select"
+                    value={selectedBatchId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedBatchId(nextId);
+                      if (!nextId) {
+                        setComponentType('THEORY');
+                      } else {
+                        const found = classBatches.find((b) => b.id === nextId);
+                        if (found) {
+                          setComponentType(
+                            found.batch_type === 'TUTORIAL'
+                              ? 'TUTORIAL'
+                              : found.batch_type === 'WORKSHOP'
+                              ? 'WORKSHOP'
+                              : 'PRACTICAL',
+                          );
+                        }
+                      }
+                    }}
+                  >
                     <option value="">Entire Class</option>
                     {classBatches.map((b) => (
                       <option key={b.id} value={b.id}>

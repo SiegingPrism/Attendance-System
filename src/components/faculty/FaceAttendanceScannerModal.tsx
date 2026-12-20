@@ -98,6 +98,8 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   const [batchId, setBatchId] = useState<string>('');
   const [componentType, setComponentType] = useState<ComponentType>('THEORY');
   const [batchMemberIds, setBatchMemberIds] = useState<Set<string> | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchRetryKey, setBatchRetryKey] = useState(0);
   const [modelState, setModelState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [modelError, setModelError] = useState<string | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -136,22 +138,27 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   useEffect(() => {
     if (!isOpen || !activeBatchId) {
       setBatchMemberIds(null);
+      setBatchError(null);
       return;
     }
     let cancelled = false;
     setBatchMemberIds(null);
+    setBatchError(null);
     const day = (session?.start_time || new Date().toISOString()).slice(0, 10);
     api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(activeBatchId)}/members?on_date=${day}`)
       .then((res) => {
         if (!cancelled) setBatchMemberIds(new Set(res.members.map((m) => m.student_id)));
       })
       .catch(() => {
-        if (!cancelled) setBatchMemberIds(null);
+        if (!cancelled) {
+          setBatchMemberIds(null);
+          setBatchError('Could not load batch roster. Retry before scanning.');
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [isOpen, activeBatchId, session?.start_time]);
+  }, [isOpen, activeBatchId, session?.start_time, batchRetryKey]);
 
   const roster = useMemo(() => {
     if (!cls) return [];
@@ -624,6 +631,15 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
             </button>
           </div>
         </div>
+
+        {batchError && (
+          <div className="alert alert-danger" style={{ fontSize: '0.8rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span>{batchError}</span>
+            <button type="button" className="btn btn-secondary btn-xs" onClick={() => setBatchRetryKey((k) => k + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {!session && cls && (
           <BatchScopeSelector

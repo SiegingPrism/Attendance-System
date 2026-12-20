@@ -162,6 +162,18 @@ def _check_duplicate_daily_session(conn, class_id: str, lecture_date: str, insti
         raise HTTPException(409, "A DAILY attendance session already exists for this class on this date.")
 
 
+def _validate_session_batch(conn, batch_id: str | None, class_id: str, institution_id: str) -> None:
+    """Ensure batch_id belongs to the specified class and institution before session creation."""
+    if not batch_id:
+        return
+    found = conn.execute(
+        "SELECT id FROM class_batches WHERE id = ? AND class_id = ? AND institution_id = ?",
+        (batch_id, class_id, institution_id),
+    ).fetchone()
+    if not found:
+        raise HTTPException(400, "Selected batch does not belong to this class or institution.")
+
+
 @router.post("/sessions")
 def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "FACULTY", "ADMIN")
@@ -171,6 +183,7 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     pending_alerts: list[dict] = []
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
+        _validate_session_batch(conn, body.batch_id, cls["id"], actor.institution_id)
         policy = get_institution_policy(conn, actor.institution_id)
         session_type = body.session_type or policy["attendance_mode"]
         start_ts = now_iso()
@@ -439,6 +452,7 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_permission(actor, "attendance.take")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, on_date=body.date)
+        _validate_session_batch(conn, body.batch_id, cls["id"], actor.institution_id)
         policy = get_institution_policy(conn, actor.institution_id)
         if any(r.status == "HALF_DAY" for r in body.roster) and not policy["allow_half_day"]:
             raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")

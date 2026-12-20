@@ -100,6 +100,16 @@ def test_phase9_4_batches_autosplit_isolation_and_safeguards(server):
     assert cb.get("/api/batches").json()["batches"] == []
     assert cb.delete(f"/api/batches/{b1}").status_code == 404
 
+    # Phase 9.4.5 regression: invalid/mismatched batch_id rejected before session creation
+    assert ca.post(
+        "/api/sessions",
+        json={"class_id": cls["id"], "mode": "QR", "batch_id": "nonexistent-batch"},
+    ).status_code == 400
+    assert ca.post(
+        "/api/roll-call",
+        json={"class_id": cls["id"], "date": "2026-12-23", "batch_id": "nonexistent-batch", "roster": []},
+    ).status_code == 400
+
     # Phase 9.4.1 regression: offline retry with request_id retains batch_id & deduplicates
     rc_retry = ca.post(
         "/api/roll-call",

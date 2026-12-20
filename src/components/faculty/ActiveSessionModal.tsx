@@ -6,7 +6,7 @@ import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { ReviewSessionModal } from './ReviewSessionModal';
 import { BatchScopeSelector, ComponentType } from './BatchScopeSelector';
 import { SessionQR } from '../../types';
-import { errorMessage } from '../../api/client';
+import { api, errorMessage } from '../../api/client';
 
 interface ActiveSessionModalProps {
   isOpen: boolean;
@@ -46,6 +46,7 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [isFaceModalOpen, setIsFaceModalOpen] = useState(false);
+  const [activeBatchIds, setActiveBatchIds] = useState<Set<string> | null>(null);
   const [isReviewOpen, setIsReviewOpen] = useState(false);
 
   const sessionId = activeSession?.id;
@@ -83,6 +84,26 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
     const t = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(t);
   }, [isOpen, sessionId]);
+
+  useEffect(() => {
+    if (!isOpen || !activeSession?.batch_id) {
+      setActiveBatchIds(null);
+      return;
+    }
+    let cancelled = false;
+    setActiveBatchIds(null);
+    const day = activeSession.start_time.slice(0, 10);
+    api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(activeSession.batch_id)}/members?on_date=${day}`)
+      .then((res) => {
+        if (!cancelled) setActiveBatchIds(new Set(res.members.map((m) => m.student_id)));
+      })
+      .catch(() => {
+        if (!cancelled) setActiveBatchIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeSession?.batch_id, activeSession?.start_time]);
 
   if (!isOpen) return null;
 
@@ -186,7 +207,12 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
 
   const currentClass = classes.find((c) => c.id === activeSession.class_id) ?? null;
   const currentSubject = currentClass ? subjects.find((s) => s.id === currentClass.subject_id) : null;
-  const enrolledStudents = currentClass ? getClassEnrolledStudents(currentClass.id, activeSession?.start_time.slice(0, 10)) : [];
+  const classEnrolled = currentClass ? getClassEnrolledStudents(currentClass.id, activeSession?.start_time.slice(0, 10)) : [];
+  const enrolledStudents = activeSession.batch_id
+    ? activeBatchIds
+      ? classEnrolled.filter((s) => activeBatchIds.has(s.id))
+      : []
+    : classEnrolled;
   const sessionRecords = records.filter((r) => r.session_id === activeSession.id);
   const presentIds = new Set(sessionRecords.filter((r) => r.status === 'PRESENT' || r.status === 'LATE').map((r) => r.student_id));
   const presentCount = presentIds.size;
