@@ -418,7 +418,8 @@ def student_batch_summary(
         else:
             term_clause, term_params = term_record_filter(conn, "r", "sess", institution_id=actor.institution_id)
 
-        recs = conn.execute(
+        recs = all_rows(
+            conn,
             f"""SELECT COALESCE(sess.component_type, 'THEORY') AS comp, r.status
                 FROM records r
                 JOIN sessions sess ON sess.id = r.session_id
@@ -426,9 +427,11 @@ def student_batch_summary(
                   AND sess.status = 'CLOSED'
                   AND {term_clause}""",
             (stu["id"], actor.institution_id, *term_params),
-        ).fetchall()
+        )
         comp_stats: dict[str, dict] = {}
-        for comp, st in recs:
+        for rec in recs:
+            comp = rec["comp"]
+            st = rec["status"]
             bucket = comp_stats.setdefault(comp, {"conducted": 0, "credit": 0.0})
             bucket["conducted"] += 1
             bucket["credit"] += status_credit(st, policy)

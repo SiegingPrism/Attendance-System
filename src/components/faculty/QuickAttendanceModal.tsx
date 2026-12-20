@@ -34,6 +34,8 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
   const [classBatches, setClassBatches] = useState<Array<{ id: string; name: string; batch_type: string }>>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>('');
   const [batchMemberIds, setBatchMemberIds] = useState<Set<string> | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [rosterMap, setRosterMap] = useState<Record<string, AttendanceStatus>>({});
   const [submitted, setSubmitted] = useState(false);
 
@@ -67,16 +69,38 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
   useEffect(() => {
     if (!selectedBatchId) {
       setBatchMemberIds(null);
+      setBatchLoading(false);
+      setBatchError(null);
       return;
     }
+    let cancelled = false;
+    setBatchMemberIds(null);
+    setBatchLoading(true);
+    setBatchError(null);
     api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(selectedBatchId)}/members?on_date=${date}`)
-      .then((res) => setBatchMemberIds(new Set(res.members.map((m) => m.student_id))))
-      .catch(() => setBatchMemberIds(null));
+      .then((res) => {
+        if (!cancelled) {
+          setBatchMemberIds(new Set(res.members.map((m) => m.student_id)));
+          setBatchLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBatchMemberIds(null);
+          setBatchError('Could not load batch roster. Retry before submitting.');
+          setBatchLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedBatchId, date]);
 
   const classEnrolled = activeClass ? getClassEnrolledStudents(activeClass.id, date) : [];
-  const enrolledStudents = selectedBatchId && batchMemberIds
-    ? classEnrolled.filter((s) => batchMemberIds.has(s.id))
+  const enrolledStudents = selectedBatchId
+    ? batchMemberIds
+      ? classEnrolled.filter((s) => batchMemberIds.has(s.id))
+      : []
     : classEnrolled;
   const rosterKey = enrolledStudents.map((s) => s.id).join(',');
 
@@ -105,7 +129,7 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeClass || enrolledStudents.length === 0) return;
+    if (!activeClass || enrolledStudents.length === 0 || batchLoading || Boolean(batchError)) return;
 
     const payload = enrolledStudents.map((stu) => ({
       studentId: stu.id,

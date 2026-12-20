@@ -41,22 +41,45 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [batchMemberIds, setBatchMemberIds] = useState<Set<string> | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !session?.batch_id) {
       setBatchMemberIds(null);
+      setBatchLoading(false);
+      setBatchError(null);
       return;
     }
+    let cancelled = false;
+    setBatchMemberIds(null);
+    setBatchLoading(true);
+    setBatchError(null);
     const day = session.start_time.slice(0, 10);
     api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(session.batch_id)}/members?on_date=${day}`)
-      .then((res) => setBatchMemberIds(new Set(res.members.map((m) => m.student_id))))
-      .catch(() => setBatchMemberIds(null));
+      .then((res) => {
+        if (!cancelled) {
+          setBatchMemberIds(new Set(res.members.map((m) => m.student_id)));
+          setBatchLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBatchMemberIds(null);
+          setBatchError(errorMessage(err) || 'Could not load batch roster.');
+          setBatchLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, session?.batch_id, session?.start_time]);
 
   const enrolled = useMemo(() => {
     if (!session) return [];
     const base = getClassEnrolledStudents(session.class_id, session.start_time.slice(0, 10));
-    if (session.batch_id && batchMemberIds) {
+    if (session.batch_id) {
+      if (!batchMemberIds) return [];
       return base.filter((s) => batchMemberIds.has(s.id));
     }
     return base;
@@ -313,7 +336,7 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
             <button type="button" className="btn btn-secondary" onClick={handleKeepOpen} disabled={closing}>
               Keep Session Open
             </button>
-            <button type="button" className="btn btn-danger" onClick={handleConfirmClose} disabled={closing || isBusy}>
+            <button type="button" className="btn btn-danger" onClick={handleConfirmClose} disabled={closing || isBusy || batchLoading || Boolean(batchError)}>
               <Power size={14} /> {closing ? 'Closing…' : pendingMarks ? 'Syncing Camera…' : updatingId ? 'Saving…' : 'Confirm & End Session'}
             </button>
           </div>

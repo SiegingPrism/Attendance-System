@@ -110,6 +110,8 @@ export interface StartSessionOptions {
   latitude?: number;
   longitude?: number;
   radiusM?: number;
+  batchId?: string | null;
+  componentType?: 'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP';
 }
 
 export interface IdentifyResult {
@@ -566,6 +568,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         latitude: options?.latitude ?? null,
         longitude: options?.longitude ?? null,
         radius_m: options?.radiusM ?? null,
+        batch_id: options?.batchId ?? null,
+        component_type: options?.componentType ?? 'THEORY',
       }),
     [mutate]
   );
