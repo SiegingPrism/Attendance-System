@@ -63,11 +63,6 @@ def _resolve_user_id(conn, identifier: str, institution_id: str | None = None) -
     found = conn.execute(f"SELECT user_id FROM students WHERE roll_number = ?{inst_clause}", (ident, *inst_params)).fetchall()
     if len(found) == 1:
         return found[0][0]
-    if len({r[0] for r in found}) > 1 and not institution_id:
-        raise HTTPException(
-            400,
-            "Multiple accounts match this roll number. Please enter your Institution Code to sign in.",
-        )
     return None
 
 
