@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
+import { SessionProgressPanel } from './SessionProgressPanel';
 import { AttendanceSession, AttendanceStatus } from '../../types';
 import { errorMessage } from '../../api/client';
 import { Camera, QrCode, Edit3, AlertCircle, CheckCircle2, Power, X } from 'lucide-react';
@@ -264,6 +265,8 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
             </tbody>
           </table>
         </div>
+
+        {sub && <SessionProgressPanel sessionId={session.id} subjectId={sub.id} />}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>

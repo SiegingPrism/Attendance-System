@@ -3,6 +3,7 @@ import { X, Save } from 'lucide-react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { AttendanceStatus } from '../../types';
 import { errorMessage } from '../../api/client';
+import { SessionProgressPanel } from './SessionProgressPanel';
 
 interface SessionRecordsModalProps {
   sessionId: string | null;
@@ -107,6 +108,8 @@ export const SessionRecordsModal: React.FC<SessionRecordsModalProps> = ({ sessio
             {error}
           </div>
         )}
+
+        {subject && <SessionProgressPanel sessionId={session.id} subjectId={subject.id} />}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
           <button className="btn btn-secondary" onClick={onClose} disabled={saving}>

@@ -433,6 +433,39 @@ CREATE TABLE IF NOT EXISTS cohort_assignments (
     replaced_by_id TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS syllabus_topics (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    department_id TEXT,
+    term_id TEXT,
+    unit_number INTEGER NOT NULL DEFAULT 1,
+    chapter TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    planned_hours REAL NOT NULL DEFAULT 1.0,
+    sequence_order INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lecture_progress (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    topic_id TEXT NOT NULL REFERENCES syllabus_topics(id) ON DELETE CASCADE,
+    faculty_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('NOT_STARTED','IN_PROGRESS','COMPLETED')),
+    duration_hours REAL NOT NULL DEFAULT 1.0,
+    is_revision INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    homework TEXT,
+    recorded_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (session_id, topic_id)
+);
 """
 
 

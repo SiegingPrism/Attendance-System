@@ -36,6 +36,8 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.institution_invites,
   public.import_batches,
   public.attendance_policies,
-  public.cohort_assignments
+  public.cohort_assignments,
+  public.syllabus_topics,
+  public.lecture_progress
 FROM PUBLIC, anon, authenticated;
 COMMIT;
