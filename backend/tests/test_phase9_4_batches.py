@@ -169,3 +169,45 @@ def test_phase9_4_batches_autosplit_isolation_and_safeguards(server):
     assert s1_sum["components"]["THEORY"]["eligible"] is True
     assert s1_sum["components"]["PRACTICAL"]["eligible"] is False
     assert s1_sum["overall_eligible"] is False
+    assert s1_sum["eligibility_status"] == "INELIGIBLE"
+
+    # Phase 9.4.2 regression: zero records in a term => NO_RECORDS / overall_eligible=None
+    term_old = ca.post("/api/terms", json={"name": "Old Term", "start_date": "2025-01-01", "end_date": "2025-05-31"}).json()
+    term_new = ca.post("/api/terms", json={"name": "New Term", "start_date": "2026-07-01", "end_date": "2026-12-31"}).json()
+    ca.post(f"/api/terms/{term_new['id']}/activate")
+    with transaction() as conn:
+        conn.execute("UPDATE sessions SET term_id = ? WHERE id = ?", (term_old["id"], sess_id))
+    old_sum = s1.get("/api/batches/student-summary", params={"term_id": term_old["id"]}).json()
+    assert old_sum["components"]["PRACTICAL"]["conducted"] == 1
+    term_empty = ca.post("/api/terms", json={"name": "Future Term", "start_date": "2027-01-01", "end_date": "2027-05-31"}).json()
+    new_empty = s0.get("/api/batches/student-summary", params={"term_id": term_empty["id"]}).json()
+    assert new_empty["overall_eligible"] is None
+    assert new_empty["eligibility_status"] == "NO_RECORDS"
+
+    # Phase 9.4.2 regression: combined mode uses institution overall threshold (85%), not theory threshold (75%)
+    ca.put("/api/settings", json={"min_attendance_threshold": 0.85})
+    ca.put(
+        "/api/policies",
+        json={
+            "attendance_mode": "LECTURE",
+            "allow_half_day": False,
+            "half_day_credit": 0.5,
+            "late_grace_minutes": 10,
+            "late_credit": 1.0,
+            "excused_counts_as_present": True,
+            "min_theory_threshold": 0.75,
+            "min_practical_threshold": 0.75,
+            "min_tutorial_threshold": 0.75,
+            "evaluate_components_independently": False,
+        },
+    )
+    # Give b2_members[1] 4 PRESENT + 1 ABSENT = 80% (>= 75% theory, < 85% overall) in a clean term
+    term_comb = ca.post("/api/terms", json={"name": "Combined Term", "start_date": "2028-01-01", "end_date": "2028-05-31"}).json()
+    for d, st in (("2028-02-01", "PRESENT"), ("2028-02-02", "PRESENT"), ("2028-02-03", "PRESENT"), ("2028-02-04", "PRESENT"), ("2028-02-05", "ABSENT")):
+        ca.post("/api/roll-call", json={"class_id": cls["id"], "component_type": "THEORY", "date": d, "topic": d, "roster": [{"student_id": b2_members[1], "status": st}]})
+    comb_sum = s_b2.get("/api/batches/student-summary", params={"term_id": term_comb["id"]}).json()
+    assert comb_sum["components"]["THEORY"]["percentage"] == 80.0
+    assert comb_sum["components"]["THEORY"]["eligible"] is True
+    assert comb_sum["thresholds"]["overall"] == 0.85
+    assert comb_sum["overall_eligible"] is False
+    assert comb_sum["eligibility_status"] == "INELIGIBLE"

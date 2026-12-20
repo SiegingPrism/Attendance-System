@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from ..db import new_id, now_iso, row, transaction
 from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles
-from ..services import all_rows, enrolled_student_ids, get_institution_policy, log_audit, status_credit
+from ..services import all_rows, enrolled_student_ids, get_institution_policy, get_institution_threshold, log_audit, status_credit, term_record_filter
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
 
@@ -186,8 +186,12 @@ def auto_split_class(body: AutoSplitIn, actor: Actor = Depends(current_actor)):
 
 
 @router.get("/{batch_id}/members")
-def list_batch_members(batch_id: str, actor: Actor = Depends(current_actor)):
-    today = now_iso()[:10]
+def list_batch_members(
+    batch_id: str,
+    on_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    actor: Actor = Depends(current_actor),
+):
+    check_date = on_date or now_iso()[:10]
     with transaction(write=False) as conn:
         b = row(conn.execute("SELECT * FROM class_batches WHERE id = ? AND institution_id = ?", (batch_id, actor.institution_id)).fetchone())
         if not b:
@@ -201,7 +205,7 @@ def list_batch_members(batch_id: str, actor: Actor = Depends(current_actor)):
                  AND (bm.effective_from IS NULL OR bm.effective_from <= ?)
                  AND (bm.effective_to IS NULL OR bm.effective_to >= ?)
                ORDER BY s.roll_number""",
-            (batch_id, actor.institution_id, today, today),
+            (batch_id, actor.institution_id, check_date, check_date),
         )
     return {"members": members}
 
@@ -379,7 +383,10 @@ def batch_analytics(actor: Actor = Depends(current_actor)):
 
 
 @router.get("/student-summary")
-def student_batch_summary(actor: Actor = Depends(current_actor)):
+def student_batch_summary(
+    term_id: str | None = Query(default=None),
+    actor: Actor = Depends(current_actor),
+):
     require_roles(actor, "STUDENT")
     stu = actor.student
     if not stu:
@@ -387,6 +394,7 @@ def student_batch_summary(actor: Actor = Depends(current_actor)):
     today = now_iso()[:10]
     with transaction(write=False) as conn:
         policy = get_institution_policy(conn, actor.institution_id)
+        overall_threshold = get_institution_threshold(conn, actor.institution_id)
         batches = all_rows(
             conn,
             """SELECT b.*, s.name AS subject_name, s.code AS subject_code, f.name AS faculty_name
@@ -400,13 +408,24 @@ def student_batch_summary(actor: Actor = Depends(current_actor)):
                  AND (bm.effective_to IS NULL OR bm.effective_to >= ?)""",
             (stu["id"], actor.institution_id, today, today),
         )
-        # Component-wise attendance breakdown
+        # Filter strictly to finalized (CLOSED) sessions inside the active/selected academic term.
+        if term_id:
+            t_row = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (term_id, actor.institution_id)).fetchone())
+            if not t_row:
+                raise HTTPException(404, "Academic term not found.")
+            term_clause = "(sess.term_id = ? OR (sess.term_id IS NULL AND substr(COALESCE(sess.start_time, r.marked_at), 1, 10) BETWEEN ? AND ?))"
+            term_params: tuple = (t_row["id"], t_row["start_date"], t_row["end_date"])
+        else:
+            term_clause, term_params = term_record_filter(conn, "r", "sess", institution_id=actor.institution_id)
+
         recs = conn.execute(
-            """SELECT COALESCE(sess.component_type, 'THEORY') AS comp, r.status
-               FROM records r
-               LEFT JOIN sessions sess ON sess.id = r.session_id
-               WHERE r.student_id = ? AND r.institution_id = ?""",
-            (stu["id"], actor.institution_id),
+            f"""SELECT COALESCE(sess.component_type, 'THEORY') AS comp, r.status
+                FROM records r
+                JOIN sessions sess ON sess.id = r.session_id
+                WHERE r.student_id = ? AND r.institution_id = ?
+                  AND sess.status = 'CLOSED'
+                  AND {term_clause}""",
+            (stu["id"], actor.institution_id, *term_params),
         ).fetchall()
         comp_stats: dict[str, dict] = {}
         for comp, st in recs:
@@ -436,11 +455,16 @@ def student_batch_summary(actor: Actor = Depends(current_actor)):
                 "threshold": req,
                 "eligible": ratio + 1e-9 >= req,
             }
-        if independent:
-            overall_eligible = all(c["eligible"] for c in components.values()) if components else True
+        if total_conducted == 0:
+            overall_eligible: bool | None = None
+            eligibility_status = "NO_RECORDS"
+        elif independent:
+            overall_eligible = all(c["eligible"] for c in components.values())
+            eligibility_status = "ELIGIBLE" if overall_eligible else "INELIGIBLE"
         else:
-            overall_ratio = (total_credit / total_conducted) if total_conducted > 0 else 1.0
-            overall_eligible = overall_ratio + 1e-9 >= float(policy["min_theory_threshold"])
+            overall_ratio = total_credit / total_conducted
+            overall_eligible = overall_ratio + 1e-9 >= overall_threshold
+            eligibility_status = "ELIGIBLE" if overall_eligible else "INELIGIBLE"
         experiments = []
         if batches:
             bids = [b["id"] for b in batches]
@@ -454,7 +478,9 @@ def student_batch_summary(actor: Actor = Depends(current_actor)):
         "batches": batches,
         "components": components,
         "overall_eligible": overall_eligible,
+        "eligibility_status": eligibility_status,
         "thresholds": {
+            "overall": overall_threshold,
             "theory": policy["min_theory_threshold"],
             "practical": policy["min_practical_threshold"],
             "tutorial": policy["min_tutorial_threshold"],

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
+import { api } from '../../api/client';
 import { CollegeClass, AttendanceStatus } from '../../types';
 import {
   X, CheckCheck, BookOpen,
@@ -29,6 +30,10 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [date, setDate] = useState<string>(() => localDateString());
   const [topic, setTopic] = useState<string>('');
+  const [componentType, setComponentType] = useState<'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP'>('THEORY');
+  const [classBatches, setClassBatches] = useState<Array<{ id: string; name: string; batch_type: string }>>([]);
+  const [selectedBatchId, setSelectedBatchId] = useState<string>('');
+  const [batchMemberIds, setBatchMemberIds] = useState<Set<string> | null>(null);
   const [rosterMap, setRosterMap] = useState<Record<string, AttendanceStatus>>({});
   const [submitted, setSubmitted] = useState(false);
 
@@ -43,7 +48,36 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
   const activeClass = classes.find((c) => c.id === selectedClassId) || initialClass || myClasses[0];
   const activeSubject = activeClass ? subjects.find((s) => s.id === activeClass.subject_id) : null;
 
-  const enrolledStudents = activeClass ? getClassEnrolledStudents(activeClass.id, date) : [];
+  useEffect(() => {
+    if (!isOpen || !activeClass?.id) {
+      setClassBatches([]);
+      setSelectedBatchId('');
+      setBatchMemberIds(null);
+      return;
+    }
+    api<{ batches: Array<{ id: string; name: string; batch_type: string }> }>('GET', `/api/batches?class_id=${encodeURIComponent(activeClass.id)}`)
+      .then((res) => {
+        setClassBatches(res.batches);
+        setSelectedBatchId('');
+        setBatchMemberIds(null);
+      })
+      .catch(() => setClassBatches([]));
+  }, [isOpen, activeClass?.id]);
+
+  useEffect(() => {
+    if (!selectedBatchId) {
+      setBatchMemberIds(null);
+      return;
+    }
+    api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(selectedBatchId)}/members?on_date=${date}`)
+      .then((res) => setBatchMemberIds(new Set(res.members.map((m) => m.student_id))))
+      .catch(() => setBatchMemberIds(null));
+  }, [selectedBatchId, date]);
+
+  const classEnrolled = activeClass ? getClassEnrolledStudents(activeClass.id, date) : [];
+  const enrolledStudents = selectedBatchId && batchMemberIds
+    ? classEnrolled.filter((s) => batchMemberIds.has(s.id))
+    : classEnrolled;
   const rosterKey = enrolledStudents.map((s) => s.id).join(',');
 
   // Everyone starts as PRESENT whenever the class (or its roster) changes.
@@ -81,7 +115,10 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
     setSaving(true);
     setSaveError(null);
     try {
-      await markBatchAttendance(activeClass.id, date, topic.trim(), payload);
+      await markBatchAttendance(activeClass.id, date, topic.trim(), payload, {
+        batchId: selectedBatchId || null,
+        componentType,
+      });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save the roll call.');
       return;
@@ -181,7 +218,32 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
               </div>
             </div>
 
-            {/* Optional Topic Covered Input */}
+            {/* Optional Topic Covered + Component/Batch Selectors */}
+            <div style={{ display: 'grid', gridTemplateColumns: classBatches.length > 0 ? '1fr 1fr' : '1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Component Type</label>
+                <select className="form-select" value={componentType} onChange={(e) => setComponentType(e.target.value as 'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP')}>
+                  <option value="THEORY">Theory Lecture</option>
+                  <option value="PRACTICAL">Practical</option>
+                  <option value="TUTORIAL">Tutorial</option>
+                  <option value="WORKSHOP">Workshop</option>
+                </select>
+              </div>
+              {classBatches.length > 0 && (
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Batch Scope</label>
+                  <select className="form-select" value={selectedBatchId} onChange={(e) => setSelectedBatchId(e.target.value)}>
+                    <option value="">Entire Class</option>
+                    {classBatches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        Batch {b.name} ({b.batch_type})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
             <div className="form-group" style={{ marginBottom: '1rem' }}>
               <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <BookOpen size={12} color="var(--blue-600)" /> Topic Covered (Optional)

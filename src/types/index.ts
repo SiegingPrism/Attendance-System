@@ -236,6 +236,9 @@ export interface AttendanceSession {
   mode?: 'QR' | 'FACE' | 'MANUAL';
   require_location?: boolean;
   term_id?: string | null;
+  session_type?: AttendanceMode;
+  batch_id?: string | null;
+  component_type?: 'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP';
 }
 
 /** The QR currently shown for a live session (rotates every interval_sec). */

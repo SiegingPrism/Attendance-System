@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
+import { api } from '../../api/client';
 import { SessionProgressPanel } from './SessionProgressPanel';
 import { AttendanceSession, AttendanceStatus } from '../../types';
 import { errorMessage } from '../../api/client';
@@ -39,11 +40,27 @@ export const ReviewSessionModal: React.FC<ReviewSessionModalProps> = ({
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [batchMemberIds, setBatchMemberIds] = useState<Set<string> | null>(null);
 
-  const enrolled = useMemo(
-    () => (session ? getClassEnrolledStudents(session.class_id, session.start_time.slice(0, 10)) : []),
-    [session, getClassEnrolledStudents],
-  );
+  useEffect(() => {
+    if (!isOpen || !session?.batch_id) {
+      setBatchMemberIds(null);
+      return;
+    }
+    const day = session.start_time.slice(0, 10);
+    api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(session.batch_id)}/members?on_date=${day}`)
+      .then((res) => setBatchMemberIds(new Set(res.members.map((m) => m.student_id))))
+      .catch(() => setBatchMemberIds(null));
+  }, [isOpen, session?.batch_id, session?.start_time]);
+
+  const enrolled = useMemo(() => {
+    if (!session) return [];
+    const base = getClassEnrolledStudents(session.class_id, session.start_time.slice(0, 10));
+    if (session.batch_id && batchMemberIds) {
+      return base.filter((s) => batchMemberIds.has(s.id));
+    }
+    return base;
+  }, [session, getClassEnrolledStudents, batchMemberIds]);
 
   const recordByStudent = useMemo(() => {
     const map = new Map<string, (typeof records)[number]>();
