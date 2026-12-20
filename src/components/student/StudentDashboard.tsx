@@ -16,6 +16,7 @@ import { ApplyLeaveModal } from './ApplyLeaveModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { StudentSyllabusCard } from './StudentSyllabusCard';
 import { StudentBatchesCard } from './StudentBatchesCard';
+import { StudentEligibilityCard } from './StudentEligibilityCard';
 import { FaceEnrollmentModal } from './FaceEnrollmentModal';
 import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
@@ -1059,6 +1060,7 @@ export const StudentDashboard: React.FC = () => {
       )}
       </div>
 
+      <StudentEligibilityCard />
       <StudentBatchesCard />
       <StudentSyllabusCard />
 

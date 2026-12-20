@@ -162,16 +162,22 @@ def _check_duplicate_daily_session(conn, class_id: str, lecture_date: str, insti
         raise HTTPException(409, "A DAILY attendance session already exists for this class on this date.")
 
 
-def _validate_session_batch(conn, batch_id: str | None, class_id: str, institution_id: str) -> None:
-    """Ensure batch_id belongs to the specified class and institution before session creation."""
+def _validate_session_batch(conn, batch_id: str | None, class_id: str, institution_id: str, requested_component: str) -> str:
+    """Validate batch belongs to class/institution and derive canonical component_type server-side."""
     if not batch_id:
-        return
+        return requested_component
     found = conn.execute(
-        "SELECT id FROM class_batches WHERE id = ? AND class_id = ? AND institution_id = ?",
+        "SELECT id, batch_type FROM class_batches WHERE id = ? AND class_id = ? AND institution_id = ?",
         (batch_id, class_id, institution_id),
     ).fetchone()
     if not found:
         raise HTTPException(400, "Selected batch does not belong to this class or institution.")
+    bt = found["batch_type"] if isinstance(found, dict) else found[1]
+    if bt == "TUTORIAL":
+        return "TUTORIAL"
+    if bt == "WORKSHOP":
+        return "WORKSHOP"
+    return "PRACTICAL"
 
 
 @router.post("/sessions")
@@ -183,7 +189,7 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
     pending_alerts: list[dict] = []
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
-        _validate_session_batch(conn, body.batch_id, cls["id"], actor.institution_id)
+        derived_component = _validate_session_batch(conn, body.batch_id, cls["id"], actor.institution_id, body.component_type)
         policy = get_institution_policy(conn, actor.institution_id)
         session_type = body.session_type or policy["attendance_mode"]
         start_ts = now_iso()
@@ -201,7 +207,7 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
             "end_time": None, "status": "ACTIVE", "topic": (body.topic or "").strip() or None, "mode": body.mode,
             "session_type": session_type,
             "batch_id": body.batch_id,
-            "component_type": body.component_type,
+            "component_type": derived_component,
             "require_location": int(body.require_location),
             "latitude": body.latitude if body.require_location else None,
             "longitude": body.longitude if body.require_location else None,
@@ -452,7 +458,7 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
     require_permission(actor, "attendance.take")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id, on_date=body.date)
-        _validate_session_batch(conn, body.batch_id, cls["id"], actor.institution_id)
+        derived_component = _validate_session_batch(conn, body.batch_id, cls["id"], actor.institution_id, body.component_type)
         policy = get_institution_policy(conn, actor.institution_id)
         if any(r.status == "HALF_DAY" for r in body.roster) and not policy["allow_half_day"]:
             raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")
@@ -474,7 +480,7 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
             "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "session_type": session_type,
             "batch_id": body.batch_id,
-            "component_type": body.component_type,
+            "component_type": derived_component,
             "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,
             "term_id": resolve_term_id_for_date(conn, body.date, actor.institution_id),

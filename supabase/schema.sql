@@ -553,3 +553,51 @@ ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS min_theory_threshold DO
 ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS min_practical_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.80;
 ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS min_tutorial_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75;
 ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS evaluate_components_independently INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS exams (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    term_id TEXT,
+    name TEXT NOT NULL,
+    exam_type TEXT NOT NULL CHECK (exam_type IN ('MIDTERM', 'PRACTICAL', 'INTERNAL', 'FINAL', 'SUPPLEMENTARY')),
+    exam_date TEXT,
+    cutoff_date TEXT,
+    min_overall_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75,
+    status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'FROZEN', 'PUBLISHED')),
+    frozen_at TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS condonation_requests (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    exam_id TEXT REFERENCES exams(id) ON DELETE SET NULL,
+    term_id TEXT,
+    reason TEXT NOT NULL,
+    document_name TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'RECOMMENDED', 'APPROVED', 'REJECTED')),
+    faculty_recommendation TEXT,
+    admin_comment TEXT,
+    reviewed_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS eligibility_decisions (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    conducted INTEGER NOT NULL,
+    attended_credit DOUBLE PRECISION NOT NULL,
+    raw_ratio DOUBLE PRECISION,
+    display_pct DOUBLE PRECISION,
+    classes_needed INTEGER NOT NULL DEFAULT 0,
+    decision TEXT NOT NULL CHECK (decision IN ('ELIGIBLE', 'SHORTAGE', 'PENDING_REVIEW', 'CONDONED', 'DETAINED', 'NO_RECORDS')),
+    reason TEXT,
+    decided_by TEXT,
+    decided_at TEXT,
+    UNIQUE (exam_id, student_id)
+);

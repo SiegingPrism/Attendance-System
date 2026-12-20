@@ -33,6 +33,7 @@ import { AttendancePolicyCard } from './AttendancePolicyCard';
 import { CohortAssignmentsCard } from './CohortAssignmentsCard';
 import { SyllabusTab } from './SyllabusTab';
 import { BatchesTab } from './BatchesTab';
+import { ExamEligibilityTab } from './ExamEligibilityTab';
 import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
@@ -47,7 +48,7 @@ export const AdminDashboard: React.FC = () => {
   const terms = getTerminology(currentInstitution?.institution_type);
   const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'BATCHES' | 'SYLLABUS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'BATCHES' | 'SYLLABUS' | 'EXAMS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
   const [isImportTimetableOpen, setIsImportTimetableOpen] = useState(false);
@@ -449,6 +450,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar,        show: can('classes.view') },
             { id: 'BATCHES',  label: 'Batches & Labs',     Icon: Layers,          show: can('classes.view') },
             { id: 'SYLLABUS', label: 'Syllabus',           Icon: BookOpen,        show: can('classes.view') },
+            { id: 'EXAMS',    label: 'Exams & Eligibility',Icon: ShieldAlert,     show: can('reports.view') },
             { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`, Icon: Calendar, show: can('terms.manage') },
             { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert,     show: can('roles.manage') },
             { id: 'SETUP',    label: 'Setup Wizard',       Icon: Settings,        show: can('settings.manage') },
@@ -1433,6 +1435,8 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'BATCHES' && <BatchesTab />}
 
         {activeTab === 'SYLLABUS' && <SyllabusTab />}
+
+        {activeTab === 'EXAMS' && <ExamEligibilityTab />}
 
         {activeTab === 'SETUP' && <OnboardingWizardTab />}
 
