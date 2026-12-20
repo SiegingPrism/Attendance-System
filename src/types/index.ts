@@ -48,6 +48,10 @@ export interface AttendancePolicy {
   late_grace_minutes: number;
   late_credit: number;
   excused_counts_as_present: boolean;
+  min_theory_threshold?: number;
+  min_practical_threshold?: number;
+  min_tutorial_threshold?: number;
+  evaluate_components_independently?: boolean;
   updated_at?: string | null;
 }
 

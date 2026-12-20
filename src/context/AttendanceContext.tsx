@@ -197,7 +197,8 @@ interface AttendanceContextType {
     classId: string,
     date: string,
     topic: string,
-    roster: Array<{ studentId: string; status: AttendanceStatus }>
+    roster: Array<{ studentId: string; status: AttendanceStatus }>,
+    options?: { batchId?: string | null; componentType?: 'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP' },
   ) => Promise<{ recordedCount: number; queuedOffline?: boolean }>;
   offlineRollCallCount: number;
   offlineRollCalls: OfflineRollCallItem[];
@@ -666,6 +667,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           topic: item.topic,
           roster: item.roster,
           request_id: item.request_id,
+          ...(item.batch_id ? { batch_id: item.batch_id } : {}),
+          ...(item.component_type ? { component_type: item.component_type } : {}),
         });
         removeOfflineRollCall(currentUserId, item.id, currentInstitutionId);
         synced += 1;
@@ -690,7 +693,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [syncOfflineRollCalls]);
 
   const markBatchAttendance = useCallback(
-    async (classId: string, date: string, topic: string, roster: Array<{ studentId: string; status: AttendanceStatus }>) => {
+    async (
+      classId: string,
+      date: string,
+      topic: string,
+      roster: Array<{ studentId: string; status: AttendanceStatus }>,
+      options?: { batchId?: string | null; componentType?: 'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP' },
+    ) => {
       const requestId = generateRequestId();
       const payload = {
         class_id: classId,
@@ -698,6 +707,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         topic,
         roster: roster.map((r) => ({ student_id: r.studentId, status: r.status })),
         request_id: requestId,
+        ...(options?.batchId ? { batch_id: options.batchId } : {}),
+        ...(options?.componentType ? { component_type: options.componentType } : {}),
       };
       const queueLocally = () => {
         const saved = enqueueOfflineRollCall(
@@ -708,6 +719,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             date,
             topic,
             roster: payload.roster,
+            batch_id: options?.batchId ?? null,
+            component_type: options?.componentType,
           },
           currentInstitutionId
         );

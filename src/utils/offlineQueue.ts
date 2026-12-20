@@ -7,6 +7,8 @@ export interface OfflineRollCallItem {
   date: string;
   topic: string;
   roster: Array<{ student_id: string; status: AttendanceStatus }>;
+  batch_id?: string | null;
+  component_type?: 'THEORY' | 'PRACTICAL' | 'TUTORIAL' | 'WORKSHOP';
   queued_at: string;
   last_error?: string;
 }

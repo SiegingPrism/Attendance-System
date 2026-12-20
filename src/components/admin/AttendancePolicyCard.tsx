@@ -11,6 +11,10 @@ export const AttendancePolicyCard: React.FC = () => {
   const [graceMinutes, setGraceMinutes] = useState(10);
   const [lateCredit, setLateCredit] = useState(1.0);
   const [excusedCounts, setExcusedCounts] = useState(true);
+  const [minTheory, setMinTheory] = useState(75);
+  const [minPractical, setMinPractical] = useState(80);
+  const [minTutorial, setMinTutorial] = useState(75);
+  const [evalIndependently, setEvalIndependently] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -25,6 +29,10 @@ export const AttendancePolicyCard: React.FC = () => {
       setGraceMinutes(data.late_grace_minutes);
       setLateCredit(data.late_credit);
       setExcusedCounts(data.excused_counts_as_present);
+      setMinTheory(Math.round((data.min_theory_threshold ?? 0.75) * 100));
+      setMinPractical(Math.round((data.min_practical_threshold ?? 0.80) * 100));
+      setMinTutorial(Math.round((data.min_tutorial_threshold ?? 0.75) * 100));
+      setEvalIndependently(Boolean(data.evaluate_components_independently));
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -47,6 +55,10 @@ export const AttendancePolicyCard: React.FC = () => {
         late_grace_minutes: graceMinutes,
         late_credit: lateCredit,
         excused_counts_as_present: excusedCounts,
+        min_theory_threshold: Math.max(0, Math.min(100, minTheory)) / 100,
+        min_practical_threshold: Math.max(0, Math.min(100, minPractical)) / 100,
+        min_tutorial_threshold: Math.max(0, Math.min(100, minTutorial)) / 100,
+        evaluate_components_independently: evalIndependently,
       });
       setPolicy(updated);
       setMsg('Attendance policy saved.');
@@ -113,7 +125,26 @@ export const AttendancePolicyCard: React.FC = () => {
         </label>
       </div>
 
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+        <label style={{ display: 'grid', gap: '0.25rem', fontSize: '0.8rem', fontWeight: 600 }}>
+          Min Theory (%)
+          <input type="number" min={0} max={100} className="input" value={minTheory} onChange={(e) => setMinTheory(Number(e.target.value))} />
+        </label>
+        <label style={{ display: 'grid', gap: '0.25rem', fontSize: '0.8rem', fontWeight: 600 }}>
+          Min Practical / Lab (%)
+          <input type="number" min={0} max={100} className="input" value={minPractical} onChange={(e) => setMinPractical(Number(e.target.value))} />
+        </label>
+        <label style={{ display: 'grid', gap: '0.25rem', fontSize: '0.8rem', fontWeight: 600 }}>
+          Min Tutorial (%)
+          <input type="number" min={0} max={100} className="input" value={minTutorial} onChange={(e) => setMinTutorial(Number(e.target.value))} />
+        </label>
+      </div>
+
       <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', fontSize: '0.8125rem' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
+          <input type="checkbox" checked={evalIndependently} onChange={(e) => setEvalIndependently(e.target.checked)} />
+          Evaluate Theory / Practical / Tutorial eligibility independently
+        </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
           <input type="checkbox" checked={allowHalfDay} onChange={(e) => setAllowHalfDay(e.target.checked)} />
           Allow Half-Day Attendance (<code>HALF_DAY</code>)

@@ -251,11 +251,18 @@ def batch_conflicts(actor: Actor = Depends(current_actor)):
     conflicts: list[dict] = []
     with transaction(write=False) as conn:
         batches = all_rows(conn, "SELECT * FROM class_batches WHERE institution_id = ?", (actor.institution_id,))
+        member_sets: dict[str, set[str]] = {}
+        for b in batches:
+            sids = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT student_id FROM batch_memberships WHERE batch_id = ? AND (effective_to IS NULL OR effective_to >= ?)",
+                    (b["id"], today),
+                ).fetchall()
+            }
+            member_sets[b["id"]] = sids
         for i, a in enumerate(batches):
-            cnt = conn.execute(
-                "SELECT COUNT(*) FROM batch_memberships WHERE batch_id = ? AND (effective_to IS NULL OR effective_to >= ?)",
-                (a["id"], today),
-            ).fetchone()[0]
+            cnt = len(member_sets[a["id"]])
             if a.get("capacity") is not None and cnt > int(a["capacity"]):
                 conflicts.append({"type": "CAPACITY", "detail": f"Batch {a['name']} has {cnt} students (capacity {a['capacity']})."})
             for b in batches[i + 1:]:
@@ -265,6 +272,9 @@ def batch_conflicts(actor: Actor = Depends(current_actor)):
                             conflicts.append({"type": "ROOM_OVERLAP", "detail": f"Lab/Room {a['room']} double-booked: {a['name']} and {b['name']} on {a['day_of_week']} {a['schedule_time']}."})
                         if a.get("faculty_id") and a["faculty_id"] == b.get("faculty_id"):
                             conflicts.append({"type": "FACULTY_OVERLAP", "detail": f"Faculty double-booked: {a['name']} and {b['name']} on {a['day_of_week']} {a['schedule_time']}."})
+                        shared = member_sets[a["id"]] & member_sets[b["id"]]
+                        if shared:
+                            conflicts.append({"type": "STUDENT_OVERLAP", "detail": f"{len(shared)} student(s) overlap between {a['name']} and {b['name']} on {a['day_of_week']} {a['schedule_time']}."})
     return {"conflicts": conflicts}
 
 
@@ -299,6 +309,28 @@ def create_experiment(body: ExperimentIn, actor: Actor = Depends(current_actor))
         )
         created = row(conn.execute("SELECT * FROM batch_experiments WHERE id = ?", (eid,)).fetchone())
     return created
+
+
+class ExperimentUpdateIn(BaseModel):
+    status: Literal["PENDING", "COMPLETED"]
+    conducted_date: str | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+@router.put("/experiments/{exp_id}")
+def update_experiment(exp_id: str, body: ExperimentUpdateIn, actor: Actor = Depends(current_actor)):
+    require_roles(actor, "FACULTY", "ADMIN", "SUPER_ADMIN")
+    with transaction() as conn:
+        exp = row(conn.execute("SELECT * FROM batch_experiments WHERE id = ? AND institution_id = ?", (exp_id, actor.institution_id)).fetchone())
+        if not exp:
+            raise HTTPException(404, "Experiment not found.")
+        require_class_access(conn, actor, exp["class_id"])
+        conn.execute(
+            "UPDATE batch_experiments SET status = ?, conducted_date = ?, notes = ? WHERE id = ?",
+            (body.status, body.conducted_date or exp.get("conducted_date") or now_iso()[:10], body.notes if body.notes is not None else exp.get("notes"), exp_id),
+        )
+        updated = row(conn.execute("SELECT * FROM batch_experiments WHERE id = ?", (exp_id,)).fetchone())
+    return updated
 
 
 @router.get("/analytics")
@@ -381,14 +413,34 @@ def student_batch_summary(actor: Actor = Depends(current_actor)):
             bucket = comp_stats.setdefault(comp, {"conducted": 0, "credit": 0.0})
             bucket["conducted"] += 1
             bucket["credit"] += status_credit(st, policy)
-        components = {
-            k: {
+        threshold_by_comp = {
+            "THEORY": float(policy["min_theory_threshold"]),
+            "PRACTICAL": float(policy["min_practical_threshold"]),
+            "LAB": float(policy["min_practical_threshold"]),
+            "WORKSHOP": float(policy["min_practical_threshold"]),
+            "TUTORIAL": float(policy["min_tutorial_threshold"]),
+        }
+        independent = bool(policy["evaluate_components_independently"])
+        components = {}
+        total_conducted = 0
+        total_credit = 0.0
+        for k, v in comp_stats.items():
+            total_conducted += v["conducted"]
+            total_credit += v["credit"]
+            ratio = (v["credit"] / v["conducted"]) if v["conducted"] > 0 else 1.0
+            req = threshold_by_comp.get(k, float(policy["min_theory_threshold"]))
+            components[k] = {
                 "conducted": v["conducted"],
                 "attended": round(v["credit"], 2),
-                "percentage": round((v["credit"] / v["conducted"]) * 100, 1) if v["conducted"] > 0 else 100.0,
+                "percentage": round(ratio * 100, 1),
+                "threshold": req,
+                "eligible": ratio + 1e-9 >= req,
             }
-            for k, v in comp_stats.items()
-        }
+        if independent:
+            overall_eligible = all(c["eligible"] for c in components.values()) if components else True
+        else:
+            overall_ratio = (total_credit / total_conducted) if total_conducted > 0 else 1.0
+            overall_eligible = overall_ratio + 1e-9 >= float(policy["min_theory_threshold"])
         experiments = []
         if batches:
             bids = [b["id"] for b in batches]
@@ -401,11 +453,12 @@ def student_batch_summary(actor: Actor = Depends(current_actor)):
     return {
         "batches": batches,
         "components": components,
+        "overall_eligible": overall_eligible,
         "thresholds": {
             "theory": policy["min_theory_threshold"],
             "practical": policy["min_practical_threshold"],
             "tutorial": policy["min_tutorial_threshold"],
-            "independent": policy["evaluate_components_independently"],
+            "independent": independent,
         },
         "experiments": experiments,
     }

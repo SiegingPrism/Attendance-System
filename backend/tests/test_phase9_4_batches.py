@@ -99,3 +99,73 @@ def test_phase9_4_batches_autosplit_isolation_and_safeguards(server):
     # Cross-institution isolation
     assert cb.get("/api/batches").json()["batches"] == []
     assert cb.delete(f"/api/batches/{b1}").status_code == 404
+
+    # Phase 9.4.1 regression: offline retry with request_id retains batch_id & deduplicates
+    rc_retry = ca.post(
+        "/api/roll-call",
+        json={
+            "class_id": cls["id"],
+            "batch_id": b1,
+            "component_type": "PRACTICAL",
+            "date": "2026-12-21",
+            "topic": "Offline Sync Batch",
+            "request_id": "offline-batch-req-1",
+            "roster": [{"student_id": b1_members[0], "status": "PRESENT"}],
+        },
+    )
+    assert rc_retry.status_code == 200
+    rc_retry_dup = ca.post(
+        "/api/roll-call",
+        json={
+            "class_id": cls["id"],
+            "batch_id": b1,
+            "component_type": "PRACTICAL",
+            "date": "2026-12-21",
+            "topic": "Offline Sync Batch",
+            "request_id": "offline-batch-req-1",
+            "roster": [{"student_id": b1_members[0], "status": "PRESENT"}],
+        },
+    )
+    assert rc_retry_dup.status_code == 200
+    assert rc_retry_dup.json()["deduplicated"] is True
+    assert rc_retry_dup.json()["session_id"] == rc_retry.json()["session_id"]
+
+    # Phase 9.4.1 regression: Batch A2 student cannot QR check-in to Batch A1 session (403)
+    b1_sess = ca.post(
+        "/api/sessions",
+        json={"class_id": cls["id"], "mode": "QR", "batch_id": b1, "component_type": "PRACTICAL", "topic": "Live Lab"},
+    ).json()
+    qr_payload = ca.get(f"/api/sessions/{b1_sess['id']}/qr").json()["payload"]
+    # b2_members[1] is still strictly in Batch A2
+    s_b2_idx = next(i for i, s in enumerate(students) if s["id"] == b2_members[1])
+    s_b2 = TestClient(app)
+    assert s_b2.post("/api/auth/login", json={"identifier": students[s_b2_idx]["email"], "password": stu_pws[s_b2_idx], "role": "STUDENT", "institution_code": "LABA"}).status_code == 200
+    s_b2.post("/api/auth/change-password", json={"current_password": stu_pws[s_b2_idx], "new_password": "new-stu-password-2"})
+    assert s_b2.post("/api/attendance/qr", json={"payload": qr_payload}).status_code == 403
+
+    # Phase 9.4.1 regression: independent eligibility (100% THEORY, 0% PRACTICAL => PRACTICAL ineligible & overall ineligible)
+    ca.put(
+        "/api/policies",
+        json={
+            "attendance_mode": "LECTURE",
+            "allow_half_day": False,
+            "half_day_credit": 0.5,
+            "late_grace_minutes": 10,
+            "late_credit": 1.0,
+            "excused_counts_as_present": True,
+            "min_theory_threshold": 0.75,
+            "min_practical_threshold": 0.80,
+            "min_tutorial_threshold": 0.75,
+            "evaluate_components_independently": True,
+        },
+    )
+    # Give student[0] 100% THEORY on 3 lectures, but student b1_members[1] has 100% THEORY & 0% PRACTICAL
+    ca.post("/api/roll-call", json={"class_id": cls["id"], "component_type": "THEORY", "date": "2026-12-22", "topic": "T1", "roster": [{"student_id": b1_members[1], "status": "PRESENT"}]})
+    s_b1_1_idx = next(i for i, s in enumerate(students) if s["id"] == b1_members[1])
+    s1 = TestClient(app)
+    assert s1.post("/api/auth/login", json={"identifier": students[s_b1_1_idx]["email"], "password": stu_pws[s_b1_1_idx], "role": "STUDENT", "institution_code": "LABA"}).status_code == 200
+    s1.post("/api/auth/change-password", json={"current_password": stu_pws[s_b1_1_idx], "new_password": "new-stu-password-3"})
+    s1_sum = s1.get("/api/batches/student-summary").json()
+    assert s1_sum["components"]["THEORY"]["eligible"] is True
+    assert s1_sum["components"]["PRACTICAL"]["eligible"] is False
+    assert s1_sum["overall_eligible"] is False
