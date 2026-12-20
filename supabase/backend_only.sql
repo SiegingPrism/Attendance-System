@@ -53,6 +53,10 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.exam_assessments,
   public.exam_marks,
   public.exam_results_status,
-  public.revaluation_requests
+  public.revaluation_requests,
+  public.guardian_verifications,
+  public.monthly_report_schedules,
+  public.monthly_report_batches,
+  public.monthly_report_deliveries
 FROM PUBLIC, anon, authenticated;
 COMMIT;

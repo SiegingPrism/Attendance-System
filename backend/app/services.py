@@ -621,7 +621,7 @@ def flush_queued_alerts(pending: list[dict[str, Any]] | None = None, *, claim_tt
                     conn.execute(
                         """SELECT id, student_id, recipient, channel, subject, body
                            FROM notifications
-                           WHERE channel IN ('EARLY_WARNING', 'FACULTY_LEAVE_STATUS', 'PARENT_COMMUNICATION', 'DOCUMENT_REMINDER')
+                           WHERE channel IN ('EARLY_WARNING', 'FACULTY_LEAVE_STATUS', 'PARENT_COMMUNICATION', 'DOCUMENT_REMINDER', 'GUARDIAN_VERIFY', 'MONTHLY_REPORT')
                              AND (status = 'QUEUED' OR (status = 'SENDING' AND (claimed_at IS NULL OR claimed_at <= ?)))""",
                         (stale_cutoff,),
                     ).fetchall()

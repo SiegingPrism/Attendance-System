@@ -180,3 +180,32 @@ def test_phase9_8_1_results_hardening(server):
         conn.execute("UPDATE institution_memberships SET role = 'ADMIN', custom_role_id = ? WHERE user_id = ? AND institution_id = ?", (aud_role["id"], f2_uid, s1["institution_id"]))
         conn.execute("UPDATE users SET role = 'ADMIN' WHERE id = ?", (f2_uid,))
     assert fc2.post("/api/results/marks", json={"assessment_id": a1["id"], "student_id": s1["id"], "internal_marks": 10, "external_marks": 10}).status_code == 403
+
+    # Phase 9.8.2 regression: dept1 HOD cannot review dept2 revaluation or see dept2 analytics/revaluations
+    a2 = ad.post("/api/results/assessments", json={"exam_id": exam["id"], "subject_id": sub2["id"], "internal_max": 30, "external_max": 70, "credits": 3}).json()
+    with transaction() as conn:
+        conn.execute(
+            """INSERT INTO exam_marks
+               (id, institution_id, assessment_id, student_id, internal_marks, external_marks, practical_marks,
+                total_marks, max_marks, percentage, grade, grade_point, is_pass, is_absent, is_supplementary, entered_by, updated_at)
+               VALUES ('emk-d2-1', ?, ?, ?, 15, 35, 0, 50, 100, 50, 'B', 6, 1, 0, 0, 'seed', '2027-09-20T10:00:00')""",
+            (s1["institution_id"], a2["id"], s2["id"]),
+        )
+        conn.execute(
+            """INSERT INTO revaluation_requests
+               (id, institution_id, mark_id, student_id, request_type, reason, status, created_at, updated_at)
+               VALUES ('rev-d2-1', ?, 'emk-d2-1', ?, 'REVALUATION', 'Dept2 reval', 'PENDING', '2027-09-21T10:00:00', '2027-09-21T10:00:00')""",
+            (s1["institution_id"], s2["id"]),
+        )
+        # Grant HOD settings.manage to verify department scope still blocks dept2 review
+        conn.execute(
+            "UPDATE custom_roles SET permissions = ? WHERE id = ?",
+            ('["reports.view","classes.manage","settings.manage"]', hod_role["id"]),
+        )
+    # Dept1 HOD analytics only includes dept1 student
+    an_hod = fc1.get(f"/api/results/exam/{exam['id']}").json()
+    assert all(m["student_id"] == s1["id"] for m in an_hod["marks"])
+    # Dept1 HOD revaluation list excludes dept2 request
+    assert all(r["id"] != "rev-d2-1" for r in fc1.get("/api/results/revaluations").json()["requests"])
+    # Dept1 HOD cannot review dept2 revaluation (403)
+    assert fc1.put("/api/results/revaluations/rev-d2-1/review", json={"status": "COMPLETED", "revised_total": 80}).status_code == 403

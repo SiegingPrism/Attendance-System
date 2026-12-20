@@ -720,6 +720,65 @@ CREATE TABLE IF NOT EXISTS revaluation_requests (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- Phase 9.9: Guardian Email Ownership Verification & Automated Monthly Reports
+CREATE TABLE IF NOT EXISTS guardian_verifications (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
+    guardian_email TEXT NOT NULL,
+    token_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','VERIFIED','REVOKED')),
+    expires_at TEXT NOT NULL,
+    verified_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS monthly_report_schedules (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    scope_key TEXT NOT NULL DEFAULT '__ALL__',
+    department_id TEXT,
+    day_of_month INTEGER NOT NULL DEFAULT 1,
+    include_attendance INTEGER NOT NULL DEFAULT 1,
+    include_marks INTEGER NOT NULL DEFAULT 1,
+    include_workload INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    require_admin_approval INTEGER NOT NULL DEFAULT 1,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE (institution_id, scope_key)
+);
+
+CREATE TABLE IF NOT EXISTS monthly_report_batches (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    scope_key TEXT NOT NULL DEFAULT '__ALL__',
+    department_id TEXT,
+    report_month TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','APPROVED','DISTRIBUTED')),
+    summary_json TEXT NOT NULL,
+    approved_by TEXT,
+    approved_at TEXT,
+    distributed_by TEXT,
+    distributed_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, scope_key, report_month)
+);
+
+CREATE TABLE IF NOT EXISTS monthly_report_deliveries (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES monthly_report_batches(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
+    guardian_email TEXT,
+    status TEXT NOT NULL CHECK (status IN ('QUEUED','SENT','SKIPPED_UNVERIFIED','FAILED')),
+    error TEXT,
+    pdf_sha256 TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (batch_id, student_id)
+);
 """
 
 

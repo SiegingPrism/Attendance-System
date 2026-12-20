@@ -450,23 +450,32 @@ def update_exam_result_status(exam_id: str, body: ResultStatusIn, actor: Actor =
 @router.get("/exam/{exam_id}")
 def get_exam_results_analytics(exam_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "FACULTY", "SUPER_ADMIN")
+    if actor.role == "ADMIN":
+        require_permission(actor, "reports.view")
     with transaction(write=False) as conn:
         ex = row(conn.execute("SELECT * FROM exams WHERE id = ? AND institution_id = ?", (exam_id, actor.institution_id)).fetchone())
         if not ex:
             raise HTTPException(404, "Exam not found.")
         status = _exam_pub_status(conn, exam_id, actor.institution_id)
-        marks = all_rows(
-            conn,
-            """SELECT m.*, s.name AS student_name, s.roll_number, s.enrollment_number,
-                      sub.code AS subject_code, sub.name AS subject_name, ea.credits
-               FROM exam_marks m
-               JOIN exam_assessments ea ON ea.id = m.assessment_id
-               JOIN subjects sub ON sub.id = ea.subject_id
-               JOIN students s ON s.id = m.student_id
-               WHERE m.institution_id = ? AND ea.exam_id = ?
-               ORDER BY sub.code, s.roll_number""",
-            (actor.institution_id, exam_id),
-        )
+        sql = """SELECT m.*, s.name AS student_name, s.roll_number, s.enrollment_number,
+                        s.department_id AS student_department_id,
+                        ea.subject_id, sub.code AS subject_code, sub.name AS subject_name, ea.credits
+                 FROM exam_marks m
+                 JOIN exam_assessments ea ON ea.id = m.assessment_id
+                 JOIN subjects sub ON sub.id = ea.subject_id
+                 JOIN students s ON s.id = m.student_id
+                 WHERE m.institution_id = ? AND ea.exam_id = ?"""
+        params: list = [actor.institution_id, exam_id]
+        if actor.role == "ADMIN" and actor.department_id:
+            sql += " AND s.department_id = ?"
+            params.append(actor.department_id)
+        sql += " ORDER BY sub.code, s.roll_number"
+        marks = all_rows(conn, sql, tuple(params))
+        if actor.role == "FACULTY":
+            marks = [
+                m for m in marks
+                if _faculty_has_student_in_subject(conn, actor, m["subject_id"], m["student_id"])
+            ]
         grade_dist: dict[str, int] = {}
         pcts = [float(m["percentage"]) for m in marks if not m["is_absent"]]
         passed = sum(1 for m in marks if m["is_pass"] == 1)
@@ -562,9 +571,11 @@ def get_student_report_card(student_id: str, actor: Actor = Depends(current_acto
 
 @router.get("/revaluations")
 def list_revaluations(actor: Actor = Depends(current_actor)):
+    if actor.role == "ADMIN":
+        require_permission(actor, "reports.view")
     with transaction(write=False) as conn:
-        sql = """SELECT rv.*, s.name AS student_name, s.enrollment_number,
-                        sub.code AS subject_code, sub.name AS subject_name,
+        sql = """SELECT rv.*, s.name AS student_name, s.enrollment_number, s.department_id AS student_department_id,
+                        ea.subject_id, sub.code AS subject_code, sub.name AS subject_name,
                         m.total_marks AS current_total, m.max_marks
                  FROM revaluation_requests rv
                  JOIN exam_marks m ON m.id = rv.mark_id
@@ -576,8 +587,16 @@ def list_revaluations(actor: Actor = Depends(current_actor)):
         if actor.role == "STUDENT" and actor.student:
             sql += " AND rv.student_id = ?"
             params.append(actor.student["id"])
+        elif actor.role == "ADMIN" and actor.department_id:
+            sql += " AND s.department_id = ?"
+            params.append(actor.department_id)
         sql += " ORDER BY rv.created_at DESC"
         items = all_rows(conn, sql, tuple(params))
+        if actor.role == "FACULTY":
+            items = [
+                it for it in items
+                if _faculty_has_student_in_subject(conn, actor, it["subject_id"], it["student_id"])
+            ]
     return {"requests": items}
 
 
@@ -624,9 +643,19 @@ def review_revaluation(req_id: str, body: RevaluationReviewIn, actor: Actor = De
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "settings.manage")
     with transaction() as conn:
-        rv = row(conn.execute("SELECT * FROM revaluation_requests WHERE id = ? AND institution_id = ?", (req_id, actor.institution_id)).fetchone())
+        rv = row(
+            conn.execute(
+                """SELECT rv.*, s.department_id AS student_department_id
+                   FROM revaluation_requests rv
+                   JOIN students s ON s.id = rv.student_id
+                   WHERE rv.id = ? AND rv.institution_id = ?""",
+                (req_id, actor.institution_id),
+            ).fetchone()
+        )
         if not rv:
             raise HTTPException(404, "Revaluation request not found.")
+        if actor.role == "ADMIN" and actor.department_id and rv.get("student_department_id") != actor.department_id:
+            raise HTTPException(403, "Revaluation request is outside your department.")
         if rv["status"] in ("REJECTED", "COMPLETED"):
             raise HTTPException(409, f"Revaluation request is already finalized ({rv['status']}).")
         if body.status == "REJECTED" and body.revised_total is not None:
