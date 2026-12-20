@@ -119,27 +119,46 @@ def _validate_linked_entity(conn, institution_id: str, owner_type: str, owner_id
 def _faculty_has_student_scope(conn, actor: Actor, student_id: str) -> bool:
     if not actor.faculty:
         return False
+    from ..services import enrolled_student_ids
+
     fid = actor.faculty["id"]
-    # Teaches a class the student is enrolled in
-    teaches = conn.execute(
-        """SELECT 1 FROM enrollments e
-           JOIN classes c ON c.id = e.class_id
-           WHERE e.student_id = ? AND c.faculty_id = ? AND c.institution_id = ?""",
-        (student_id, fid, actor.institution_id),
-    ).fetchone()
-    if teaches:
-        return True
-    # Active Class Teacher / Coordinator for student's cohort
-    stu = row(conn.execute("SELECT semester, division, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
-    if stu:
-        assigned = conn.execute(
-            """SELECT 1 FROM cohort_assignments
-               WHERE institution_id = ? AND faculty_id = ? AND ended_at IS NULL
-                 AND semester = ? AND UPPER(division) = UPPER(?)
-                 AND (department_id IS NULL OR department_id = ?)""",
-            (actor.institution_id, fid, stu["semester"], stu["division"], stu.get("department_id")),
+    today = datetime.now().date().isoformat()
+    # Active enrollment on today's date in a class taught by this faculty member
+    fac_classes = all_rows(
+        conn,
+        "SELECT id FROM classes WHERE faculty_id = ? AND institution_id = ?",
+        (fid, actor.institution_id),
+    )
+    for cls in fac_classes:
+        if student_id in enrolled_student_ids(conn, cls["id"], today):
+            return True
+    # Active Class Teacher / Coordinator for student's cohort (checks effective dates & term)
+    stu = row(
+        conn.execute(
+            "SELECT semester, division, department_id FROM students WHERE id = ? AND institution_id = ?",
+            (student_id, actor.institution_id),
         ).fetchone()
-        if assigned:
+    )
+    if stu:
+        assignments = all_rows(
+            conn,
+            """SELECT ca.effective_from, ca.effective_to, t.start_date AS term_start, t.end_date AS term_end
+               FROM cohort_assignments ca
+               LEFT JOIN academic_terms t ON t.id = ca.term_id
+               WHERE ca.institution_id = ? AND ca.faculty_id = ? AND ca.ended_at IS NULL
+                 AND ca.semester = ? AND UPPER(ca.division) = UPPER(?)
+                 AND (ca.department_id IS NULL OR ca.department_id = ?)""",
+            (actor.institution_id, fid, stu["semester"], stu["division"], stu.get("department_id")),
+        )
+        for a in assignments:
+            if a.get("effective_from") and a["effective_from"] > today:
+                continue
+            if a.get("effective_to") and a["effective_to"] < today:
+                continue
+            if a.get("term_start") and a["term_start"] > today:
+                continue
+            if a.get("term_end") and a["term_end"] < today:
+                continue
             return True
     return False
 
@@ -547,18 +566,31 @@ def delete_document(doc_id: str, actor: Actor = Depends(current_actor)):
     return {"ok": True}
 
 
-def purge_expired_retention_documents() -> int:
-    """Purge private storage bytes for documents whose retention_until date has passed."""
+def purge_expired_retention_documents(
+    *,
+    institution_id: str | None = None,
+    department_id: str | None = None,
+) -> int:
+    """Purge private storage bytes for documents whose retention_until date has passed.
+
+    When called by an institution admin or HOD, pass institution_id (and department_id)
+    so manual cleanup never affects other institutions or departments.
+    """
     today = datetime.now().date().isoformat()
     purged = 0
     with transaction() as conn:
-        expired = all_rows(
-            conn,
-            "SELECT * FROM documents WHERE deleted_at IS NULL AND retention_until IS NOT NULL AND retention_until < ?",
-            (today,),
-        )
+        sql = "SELECT * FROM documents WHERE deleted_at IS NULL AND retention_until IS NOT NULL AND retention_until < ?"
+        params: list = [today]
+        if institution_id:
+            sql += " AND institution_id = ?"
+            params.append(institution_id)
+        expired = all_rows(conn, sql, tuple(params))
         ts = now_iso()
         for doc in expired:
+            if department_id:
+                owner = _owner_record(conn, doc["institution_id"], doc["owner_type"], doc["owner_id"])
+                if not owner or owner.get("department_id") != department_id:
+                    continue
             try:
                 delete_private_bytes(doc["storage_backend"], doc["storage_key"])
             except RuntimeError:
@@ -578,7 +610,13 @@ def purge_expired_retention_documents() -> int:
 def trigger_purge_expired(actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "documents.manage")
-    return {"ok": True, "purged": purge_expired_retention_documents()}
+    return {
+        "ok": True,
+        "purged": purge_expired_retention_documents(
+            institution_id=actor.institution_id,
+            department_id=actor.department_id,
+        ),
+    }
 
 
 @router.get("/{doc_id}/audit")

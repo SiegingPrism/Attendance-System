@@ -21,10 +21,11 @@ from .services import flush_queued_alerts
 
 def _alert_recovery_worker(stop_event: threading.Event, interval_seconds: int = 60) -> None:
     while not stop_event.is_set():
-        try:
-            flush_queued_alerts()
-        except Exception:  # noqa: BLE001
-            pass
+        if settings.smtp_host or settings.alert_webhook_url:
+            try:
+                flush_queued_alerts()
+            except Exception:  # noqa: BLE001
+                pass
         try:
             documents.purge_expired_retention_documents()
         except Exception:  # noqa: BLE001
@@ -47,8 +48,9 @@ async def lifespan(_: FastAPI):
                 seed_database(conn)
                 print("[AttendPulse] New database created with demo data.")
     stop_event = threading.Event()
-    if settings.smtp_host or settings.alert_webhook_url:
-        threading.Thread(target=_alert_recovery_worker, args=(stop_event,), daemon=True).start()
+    # Always start the background worker so document retention cleanup runs
+    # even when SMTP/webhooks are not configured.
+    threading.Thread(target=_alert_recovery_worker, args=(stop_event,), daemon=True).start()
     try:
         yield
     finally:

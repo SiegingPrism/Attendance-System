@@ -231,3 +231,66 @@ def test_phase9_7_1_privacy_hardening(server):
         conn.execute("UPDATE users SET role = 'ADMIN' WHERE id = ?", (fc_uid,))
     assert fc1.get("/api/documents/compliance").status_code == 403
     assert fc1.post("/api/documents/purge-expired").status_code == 403
+
+
+def test_phase9_7_2_retention_isolation_and_expired_assignments(server):
+    sa = TestClient(app)
+    assert sa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"},
+    ).status_code == 200
+    assert sa.post(
+        "/api/super-admin/institutions",
+        json={"name": "Iso College A", "code": "ISOA", "institution_type": "COLLEGE", "admin_name": "Iso Admin A", "admin_email": "admin@isoa.edu", "admin_password": "password-ia-1"},
+    ).status_code == 200
+    assert sa.post(
+        "/api/super-admin/institutions",
+        json={"name": "Iso College B", "code": "ISOB", "institution_type": "COLLEGE", "admin_name": "Iso Admin B", "admin_email": "admin@isob.edu", "admin_password": "password-ib-1"},
+    ).status_code == 200
+
+    ad_a = TestClient(app)
+    assert ad_a.post("/api/auth/login", json={"identifier": "admin@isoa.edu", "password": "password-ia-1", "role": "ADMIN", "institution_code": "ISOA"}).status_code == 200
+    ad_b = TestClient(app)
+    assert ad_b.post("/api/auth/login", json={"identifier": "admin@isob.edu", "password": "password-ib-1", "role": "ADMIN", "institution_code": "ISOB"}).status_code == 200
+
+    dept_a = ad_a.get("/api/state").json()["departments"][0]["id"]
+    dept_b = ad_b.get("/api/state").json()["departments"][0]["id"]
+    s_a_res = ad_a.post("/api/students", json={"name": "Stu A", "email": "sa@isoa.edu", "roll_number": "1", "enrollment_number": "ISOEA1", "department_id": dept_a, "semester": 1, "division": "A"}).json()
+    s_a, s_a_pw = s_a_res["student"], s_a_res["temp_password"]
+    s_b = ad_b.post("/api/students", json={"name": "Stu B", "email": "sb@isob.edu", "roll_number": "1", "enrollment_number": "ISOEB1", "department_id": dept_b, "semester": 1, "division": "A"}).json()["student"]
+    f_a_res = ad_a.post("/api/faculty", json={"name": "Fac A", "email": "fa@isoa.edu", "employee_id": "IF-01", "department_id": dept_a, "designation": "Professor"}).json()
+    f_a, f_a_pw = f_a_res["faculty"], f_a_res["temp_password"]
+
+    # Expired document in institution B
+    doc_b = ad_b.post(
+        "/api/documents",
+        data={"owner_type": "STUDENT", "owner_id": s_b["id"], "category": "ADMISSION", "title": "Old Doc B", "consent_given": "true"},
+        files={"file": ("b.pdf", b"%PDF-1.4 inst B", "application/pdf")},
+    ).json()
+    with transaction() as conn:
+        conn.execute("UPDATE documents SET retention_until = '2020-01-01' WHERE id = ?", (doc_b["id"],))
+
+    # Manual purge by admin A must NOT touch institution B's expired document
+    res_purge = ad_a.post("/api/documents/purge-expired")
+    assert res_purge.status_code == 200
+    assert res_purge.json()["purged"] == 0
+    assert ad_b.get(f"/api/documents/{doc_b['id']}/download").status_code == 410
+
+    # Expired cohort assignment must NOT grant faculty access to student's medical doc
+    st_a = TestClient(app)
+    assert st_a.post("/api/auth/login", json={"identifier": "sa@isoa.edu", "password": s_a_pw, "role": "STUDENT", "institution_code": "ISOA"}).status_code == 200
+    st_a.post("/api/auth/change-password", json={"current_password": s_a_pw, "new_password": "new-sa-password"})
+    fc_a = TestClient(app)
+    assert fc_a.post("/api/auth/login", json={"identifier": "fa@isoa.edu", "password": f_a_pw, "role": "FACULTY", "institution_code": "ISOA"}).status_code == 200
+    fc_a.post("/api/auth/change-password", json={"current_password": f_a_pw, "new_password": "new-fa-password"})
+
+    lv = st_a.post("/api/leaves", json={"leave_type": "MEDICAL", "start_date": "2026-12-20", "end_date": "2026-12-21", "reason": "Medical rest"}).json()
+    med = st_a.post(
+        "/api/documents",
+        data={"owner_type": "STUDENT", "owner_id": s_a["id"], "category": "MEDICAL", "title": "Cert", "consent_given": "true", "linked_entity_type": "LEAVE", "linked_entity_id": lv["id"]},
+        files={"file": ("c.pdf", b"%PDF-1.4 cert", "application/pdf")},
+    ).json()
+
+    ca_exp = ad_a.put("/api/cohort-assignments", json={"semester": 1, "division": "A", "department_id": dept_a, "faculty_id": f_a["id"], "assignment_role": "CLASS_TEACHER", "effective_from": "2025-01-01", "effective_to": "2025-05-31"})
+    assert ca_exp.status_code == 200, ca_exp.text
+    assert fc_a.get(f"/api/documents/{med['id']}/download").status_code == 403
