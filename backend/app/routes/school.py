@@ -211,15 +211,25 @@ def mark_homeroom_roll_call(body: HomeroomMarkIn, actor: Actor = Depends(current
             if not stu:
                 continue
             rec_id = f"hr-{session_id}-{stu['id']}"
-            conn.execute(
-                """INSERT OR REPLACE INTO records
-                   (id, session_id, student_id, class_id, institution_id, status, marked_at, marked_by, method)
-                   VALUES (?,?,?,?,?,?,?,?, 'MANUAL')""",
-                (
-                    rec_id, session_id, stu["id"], class_id, actor.institution_id,
-                    item.status, f"{target_date}T08:30:00", actor.user["name"],
-                ),
-            )
+            existing_rec = conn.execute(
+                "SELECT id FROM records WHERE session_id = ? AND student_id = ?",
+                (session_id, stu["id"]),
+            ).fetchone()
+            if existing_rec:
+                conn.execute(
+                    "UPDATE records SET status = ?, marked_at = ?, marked_by = ? WHERE id = ?",
+                    (item.status, f"{target_date}T08:30:00", actor.user["name"], existing_rec[0]),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO records
+                       (id, session_id, student_id, class_id, institution_id, status, marked_at, marked_by, method)
+                       VALUES (?,?,?,?,?,?,?,?, 'MANUAL')""",
+                    (
+                        rec_id, session_id, stu["id"], class_id, actor.institution_id,
+                        item.status, f"{target_date}T08:30:00", actor.user["name"],
+                    ),
+                )
             saved += 1
             if body.notify_parents and item.status in ("ABSENT", "LATE"):
                 conn.execute(
