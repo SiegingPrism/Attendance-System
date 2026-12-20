@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS institutions (
     plan TEXT NOT NULL DEFAULT 'PROFESSIONAL',
     address TEXT DEFAULT '',
     primary_color TEXT DEFAULT '#2563eb',
+    logo_url TEXT DEFAULT '',
     timezone TEXT DEFAULT 'UTC',
     min_attendance_threshold REAL NOT NULL DEFAULT 0.75,
     created_at TEXT NOT NULL
@@ -974,6 +975,7 @@ def transaction(write: bool = True) -> Iterator[Any]:
 # Columns added after the first release; created on older databases at startup.
 _INST_COL = {"institution_id": "TEXT NOT NULL DEFAULT 'inst-default'"}
 _ADDED_COLUMNS = {
+    "institutions": {"logo_url": "TEXT DEFAULT ''"},
     "users": {**_INST_COL, "custom_role_id": "TEXT", "totp_secret": "TEXT", "totp_enabled": "INTEGER NOT NULL DEFAULT 0"},
     "auth_tokens": {"active_institution_id": "TEXT"},
     "departments": {**_INST_COL},

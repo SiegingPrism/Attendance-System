@@ -1,10 +1,11 @@
 """Phase 8: Institution onboarding wizard, branding, checklist, sample data, and import rollback."""
 from __future__ import annotations
 
+import base64
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from ..db import ensure_user_memberships, new_id, now_iso, row, rows, transaction
@@ -120,6 +121,52 @@ def update_branding(body: BrandingIn, actor: Actor = Depends(current_actor)):
         log_audit(conn, actor, "INSTITUTION_BRANDING_UPDATED", reason=f"fields={','.join(changes.keys())}", institution_id=actor.institution_id)
         updated = row(conn.execute("SELECT * FROM institutions WHERE id = ?", (actor.institution_id,)).fetchone())
     return updated
+
+
+def _validate_logo_bytes(content_type: str, data: bytes) -> str:
+    """Validate uploaded logo MIME type and magic bytes; return canonical MIME."""
+    if content_type == "image/png" or data.startswith(b"\x89PNG\r\n\x1a\n"):
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(400, "Invalid PNG file.")
+        return "image/png"
+    if content_type in ("image/jpeg", "image/jpg") or data.startswith(b"\xff\xd8\xff"):
+        if not data.startswith(b"\xff\xd8\xff"):
+            raise HTTPException(400, "Invalid JPEG file.")
+        return "image/jpeg"
+    if content_type == "image/webp" or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+        if not (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+            raise HTTPException(400, "Invalid WebP file.")
+        return "image/webp"
+    raise HTTPException(400, "Logo must be a PNG, JPEG, or WebP image.")
+
+
+@router.post("/logo")
+async def upload_institution_logo(file: UploadFile = File(...), actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "settings.manage")
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Logo file is empty.")
+    if len(data) > 2 * 1024 * 1024:
+        raise HTTPException(400, "Logo must be 2 MB or smaller.")
+    mime = _validate_logo_bytes((file.content_type or "").lower(), data)
+    data_url = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+    with transaction() as conn:
+        conn.execute("UPDATE institutions SET logo_url = ? WHERE id = ?", (data_url, actor.institution_id))
+        log_audit(conn, actor, "INSTITUTION_LOGO_UPDATED", reason=f"mime={mime}, bytes={len(data)}", institution_id=actor.institution_id)
+        updated = row(conn.execute("SELECT * FROM institutions WHERE id = ?", (actor.institution_id,)).fetchone())
+    return {"logo_url": data_url, "institution": updated}
+
+
+@router.delete("/logo")
+def delete_institution_logo(actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "settings.manage")
+    with transaction() as conn:
+        conn.execute("UPDATE institutions SET logo_url = '' WHERE id = ?", (actor.institution_id,))
+        log_audit(conn, actor, "INSTITUTION_LOGO_REMOVED", institution_id=actor.institution_id)
+        updated = row(conn.execute("SELECT * FROM institutions WHERE id = ?", (actor.institution_id,)).fetchone())
+    return {"logo_url": "", "institution": updated}
 
 
 @router.post("/departments")

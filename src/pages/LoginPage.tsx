@@ -2,12 +2,12 @@ import React, { useState, useEffect } from 'react';
 import {
   QrCode, GraduationCap, UserCheck, ShieldCheck, Lock, Mail,
   ArrowRight, CheckCircle2, AlertCircle, Eye, EyeOff,
-  Server, KeyRound, User
+  Server, KeyRound, User, Building2, Sparkles,
 } from 'lucide-react';
 import { useAttendance } from '../context/AttendanceContext';
 import { checkHealth } from '../api/client';
 import { AppRoute } from '../utils/router';
-import { UserRole } from '../types';
+import { InstitutionType, UserRole } from '../types';
 
 // Demo account shortcuts are only available in development.
 const SHOW_DEMO_LOGINS = import.meta.env.DEV && import.meta.env.VITE_HIDE_DEMO_LOGINS !== 'true';
@@ -16,10 +16,38 @@ interface LoginPageProps {
   onNavigate: (route: AppRoute) => void;
 }
 
+interface PublicBranding {
+  name: string;
+  code: string;
+  institution_type: InstitutionType;
+  primary_color: string;
+  logo_url: string;
+}
+
+function getInitialCodeFromUrl(): string {
+  try {
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    if (qIdx >= 0) {
+      const params = new URLSearchParams(hash.slice(qIdx + 1));
+      const c = params.get('code');
+      if (c) return c.toUpperCase();
+    }
+    const search = new URLSearchParams(window.location.search);
+    const c = search.get('code');
+    return c ? c.toUpperCase() : '';
+  } catch {
+    return '';
+  }
+}
+
 export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   const { login } = useAttendance();
   const [selectedRole, setSelectedRole] = useState<UserRole>('STUDENT');
-  const [institutionCode, setInstitutionCode] = useState('');
+  const [institutionCode, setInstitutionCode] = useState<string>(getInitialCodeFromUrl);
+  const [branding, setBranding] = useState<PublicBranding | null>(null);
+  const [brandingState, setBrandingState] = useState<'IDLE' | 'LOADING' | 'FOUND' | 'NOT_FOUND'>('IDLE');
+
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -33,6 +61,44 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   useEffect(() => {
     checkHealth().then(setApiOnline);
   }, []);
+
+  // Debounced public branding lookup when the user enters an institution code
+  useEffect(() => {
+    const code = institutionCode.trim();
+    if (code.length < 2) {
+      setBranding(null);
+      setBrandingState('IDLE');
+      return;
+    }
+    let cancelled = false;
+    setBrandingState('LOADING');
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/auth/institution-branding?code=${encodeURIComponent(code)}`);
+        if (cancelled) return;
+        if (res.ok) {
+          const data: PublicBranding = await res.json();
+          setBranding(data);
+          setBrandingState('FOUND');
+        } else {
+          setBranding(null);
+          setBrandingState('NOT_FOUND');
+        }
+      } catch {
+        if (!cancelled) {
+          setBranding(null);
+          setBrandingState('IDLE');
+        }
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [institutionCode]);
+
+  const accent = branding?.primary_color || '#2563eb';
+  const isSchool = branding?.institution_type === 'SCHOOL';
 
   const handleRoleTabChange = (role: UserRole) => {
     setSelectedRole(role);
@@ -75,123 +141,120 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
     void signIn(role, id, pw);
   };
 
+  const roleConfig: Array<{ role: UserRole; label: string; Icon: React.FC<{ size?: number }> }> = [
+    { role: 'STUDENT', label: 'Student', Icon: GraduationCap },
+    { role: 'FACULTY', label: isSchool ? 'Teacher' : 'Faculty', Icon: UserCheck },
+    { role: 'ADMIN', label: 'Admin', Icon: ShieldCheck },
+  ];
+
+  const identifierLabel =
+    selectedRole === 'STUDENT'
+      ? isSchool ? 'Admission Number or Email' : 'Enrollment Number or Student Email'
+      : selectedRole === 'FACULTY'
+        ? isSchool ? 'Teacher ID or Email' : 'Employee ID or Faculty Email'
+        : 'Administrator Email';
+
+  const identifierPlaceholder =
+    selectedRole === 'STUDENT'
+      ? isSchool ? 'e.g. SCH202601 or student@school.edu' : 'e.g. EN202401 or aarav.p@student.college.edu'
+      : selectedRole === 'FACULTY'
+        ? 'e.g. EMP101 or teacher@school.edu'
+        : 'e.g. admin@institution.edu';
+
+  const highlights = isSchool
+    ? [
+        'Daily homeroom roll-call with half-day & late tracking',
+        'Dedicated Parent Portal with instant leave updates',
+        'Term progress reports, syllabus & document vault',
+      ]
+    : [
+        'Server-signed rotating QR & face recognition check-in',
+        'Lab/tutorial batch splits & component eligibility rules',
+        'Exam hall tickets, detention lists & audit trails',
+      ];
+
   return (
     <div
       style={{
         minHeight: '100vh',
-        background: 'linear-gradient(145deg, #0f172a 0%, #1e293b 50%, #0f172a 100%)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '2rem 1rem',
-        position: 'relative',
-        overflow: 'hidden',
+        background: '#f8fafc',
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
         fontFamily: 'var(--font-sans)',
       }}
     >
-      {/* Decorative background grid and blurs */}
-      <div
+      {/* ── Left Institutional Branding Panel ── */}
+      <aside
         style={{
-          position: 'absolute',
-          top: '-15%',
-          left: '20%',
-          width: 500,
-          height: 500,
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(37,99,235,0.18) 0%, rgba(37,99,235,0) 70%)',
-          pointerEvents: 'none',
+          position: 'relative',
+          overflow: 'hidden',
+          background: `linear-gradient(155deg, #0f172a 0%, #172554 55%, #0f172a 100%)`,
+          color: '#f8fafc',
+          padding: '2.75rem clamp(1.5rem, 4vw, 3.75rem)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '2.5rem',
         }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          bottom: '-15%',
-          right: '20%',
-          width: 500,
-          height: 500,
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(16,185,129,0.12) 0%, rgba(16,185,129,0) 70%)',
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Brand Header */}
-      <div style={{ textAlign: 'center', marginBottom: '2rem', position: 'relative', zIndex: 1 }}>
+      >
+        {/* Dynamic brand tint orbs */}
         <div
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            background: 'rgba(255, 255, 255, 0.05)',
-            backdropFilter: 'blur(12px)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            padding: '0.5rem 1.25rem',
-            borderRadius: '9999px',
-            marginBottom: '1rem',
+            position: 'absolute',
+            top: '-18%',
+            right: '-12%',
+            width: 420,
+            height: 420,
+            borderRadius: '50%',
+            background: `radial-gradient(circle, ${accent}55 0%, transparent 70%)`,
+            pointerEvents: 'none',
           }}
-        >
-          <div
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: '8px',
-              background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-            }}
-          >
-            <QrCode size={16} />
-          </div>
-          <span style={{ fontSize: '1.0625rem', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.02em' }}>
-            AttendPulse
-          </span>
-          <span
-            style={{
-              fontSize: '0.6875rem',
-              fontWeight: 700,
-              background: 'rgba(37, 99, 235, 0.25)',
-              color: '#60a5fa',
-              padding: '2px 8px',
-              borderRadius: '9999px',
-              border: '1px solid rgba(96, 165, 250, 0.3)',
-            }}
-          >
-            Institutional Portal
-          </span>
-        </div>
-
-        <h1
+        />
+        <div
           style={{
-            fontSize: 'clamp(1.75rem, 3.5vw, 2.25rem)',
-            fontWeight: 800,
-            color: '#ffffff',
-            letterSpacing: '-0.03em',
-            margin: '0 0 0.5rem 0',
+            position: 'absolute',
+            bottom: '-20%',
+            left: '-15%',
+            width: 360,
+            height: 360,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle, rgba(16,185,129,0.22) 0%, transparent 70%)',
+            pointerEvents: 'none',
           }}
-        >
-          Sign In to Your Academic Portal
-        </h1>
-        <p style={{ color: '#94a3b8', fontSize: '0.9375rem', margin: 0, maxWidth: 520 }}>
-          Centralized authentication for Students, Faculty Members, and Academic Administration.
-        </p>
+        />
 
-        {/* Local Microservice Status Pill */}
-        <div style={{ marginTop: '0.75rem', display: 'flex', justifyContent: 'center' }}>
+        {/* Top bar: Platform badge + status */}
+        <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, fontSize: '0.9rem', letterSpacing: '-0.01em' }}>
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: accent,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: `0 4px 12px ${accent}66`,
+              }}
+            >
+              <QrCode size={15} color="#fff" />
+            </span>
+            <span>AttendPulse</span>
+          </div>
+
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '3px 10px',
+              gap: '0.375rem',
+              padding: '0.25rem 0.65rem',
               borderRadius: '9999px',
-              background: apiOnline ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)',
-              border: `1px solid ${apiOnline ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)'}`,
-              fontSize: '0.75rem',
+              background: apiOnline === false ? 'rgba(239,68,68,0.16)' : 'rgba(16,185,129,0.16)',
+              border: `1px solid ${apiOnline === false ? 'rgba(248,113,113,0.4)' : 'rgba(52,211,153,0.4)'}`,
+              fontSize: '0.7rem',
               fontWeight: 600,
-              color: apiOnline ? '#34d399' : '#fbbf24',
+              color: apiOnline === false ? '#fecaca' : '#a7f3d0',
             }}
           >
             <span
@@ -199,619 +262,465 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
                 width: 6,
                 height: 6,
                 borderRadius: '50%',
-                background: apiOnline ? '#34d399' : '#fbbf24',
-                boxShadow: apiOnline ? '0 0 6px #34d399' : 'none',
+                background: apiOnline === false ? '#ef4444' : '#34d399',
               }}
             />
-            <Server size={12} />
-            <span role="status">
-              Service {apiOnline === null ? 'checking…' : apiOnline ? 'online' : 'unavailable'}
-            </span>
-            {apiOnline === false && (
-              <button type="button" style={{ color: 'inherit', background: 'transparent', border: 0, textDecoration: 'underline', cursor: 'pointer' }}
-                onClick={() => { setApiOnline(null); void checkHealth().then(setApiOnline); }}>
-                Retry
-              </button>
-            )}
+            <Server size={11} />
+            {apiOnline === null ? 'Connecting…' : apiOnline ? 'Service online' : 'Service offline'}
           </div>
         </div>
-      </div>
 
-      {/* Main Authentication Card */}
-      <div
-        style={{
-          width: '100%',
-          maxWidth: 480,
-          background: 'rgba(30, 41, 59, 0.75)',
-          backdropFilter: 'blur(20px)',
-          border: '1px solid rgba(255, 255, 255, 0.1)',
-          borderRadius: '16px',
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-          padding: 'clamp(0.875rem, 4vw, 2rem)',
-          position: 'relative',
-          zIndex: 1,
-        }}
-      >
-        {/* Role Tab Navigation */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr',
-            background: 'rgba(15, 23, 42, 0.6)',
-            padding: '4px',
-            borderRadius: '10px',
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-            marginBottom: '1.75rem',
-            gap: 4,
-          }}
-        >
-          {[
-            { role: 'STUDENT' as const, label: 'Student', Icon: GraduationCap },
-            { role: 'FACULTY' as const, label: 'Faculty', Icon: UserCheck },
-            { role: 'ADMIN' as const, label: 'Admin', Icon: ShieldCheck },
-          ].map(({ role, label, Icon }) => {
-            const isActive = selectedRole === role;
-            return (
-              <button
-                key={role}
-                aria-pressed={isActive}
-                type="button"
-                onClick={() => handleRoleTabChange(role)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.25rem',
-                  padding: '0.75rem 0.125rem',
-                  borderRadius: '7px',
-                  border: 'none',
-                  fontSize: '0.8125rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  background: isActive ? '#2563eb' : 'transparent',
-                  color: isActive ? '#ffffff' : '#94a3b8',
-                  boxShadow: isActive ? '0 2px 8px rgba(37,99,235,0.4)' : 'none',
-                }}
-              >
-                <Icon size={14} />
-                <span>{label}</span>
-              </button>
-            );
-          })}
+        {/* Centerpiece: Institution Logo Slot + Name + Highlights */}
+        <div style={{ position: 'relative', zIndex: 1, maxWidth: 480 }}>
+          {/* Dedicated Institution Logo Slot */}
+          <div style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <div
+              style={{
+                width: 82,
+                height: 82,
+                borderRadius: 18,
+                background: branding?.logo_url ? '#ffffff' : 'rgba(255,255,255,0.08)',
+                border: branding?.logo_url ? '2px solid rgba(255,255,255,0.9)' : '1.5px dashed rgba(255,255,255,0.32)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                flexShrink: 0,
+                boxShadow: branding?.logo_url ? '0 12px 30px rgba(0,0,0,0.3)' : 'none',
+              }}
+            >
+              {branding?.logo_url ? (
+                <img
+                  src={branding.logo_url}
+                  alt={`${branding.name} logo`}
+                  style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 6 }}
+                />
+              ) : (
+                <div style={{ textAlign: 'center', padding: 6, color: 'rgba(226,232,240,0.85)' }}>
+                  <Building2 size={26} />
+                  <div style={{ fontSize: '0.58rem', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', marginTop: 3 }}>
+                    Logo
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
+              {branding ? (
+                <>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      padding: '0.18rem 0.6rem',
+                      borderRadius: '9999px',
+                      background: `${accent}33`,
+                      border: `1px solid ${accent}99`,
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      letterSpacing: '0.04em',
+                      textTransform: 'uppercase',
+                      color: '#e0e7ff',
+                      marginBottom: '0.35rem',
+                    }}
+                  >
+                    <Sparkles size={10} /> {isSchool ? 'School Portal' : 'College Portal'}
+                  </div>
+                  <div style={{ fontSize: '1.15rem', fontWeight: 800, lineHeight: 1.2 }}>{branding.name}</div>
+                  <div style={{ fontSize: '0.78rem', color: 'rgba(203,213,225,0.85)', marginTop: 2 }}>
+                    Code: {branding.code}
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: '0.78rem', color: 'rgba(203,213,225,0.85)', lineHeight: 1.45 }}>
+                  <strong style={{ color: '#fff', display: 'block', fontSize: '0.85rem', marginBottom: 2 }}>
+                    Your Institution Crest
+                  </strong>
+                  Enter your institution code to load your logo, or upload one in Admin → Setup Wizard.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <h1
+            style={{
+              fontSize: 'clamp(1.75rem, 3vw, 2.35rem)',
+              fontWeight: 800,
+              letterSpacing: '-0.03em',
+              lineHeight: 1.15,
+              margin: '0 0 0.85rem',
+              color: '#ffffff',
+            }}
+          >
+            {branding
+              ? `Welcome back to ${branding.name}`
+              : 'One portal for attendance, academics & compliance'}
+          </h1>
+          <p style={{ margin: '0 0 1.75rem', color: 'rgba(203,213,225,0.88)', fontSize: '0.95rem', lineHeight: 1.6 }}>
+            {isSchool
+              ? 'Built for K–12 schools with daily roll-call, parent communication, leave tracking, and term reports.'
+              : 'Unified sign-in for students, faculty, and administrators with role-based access and full audit trails.'}
+          </p>
+
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.7rem' }}>
+            {highlights.map((text) => (
+              <li key={text} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.85rem', color: 'rgba(226,232,240,0.92)' }}>
+                <CheckCircle2 size={16} color="#34d399" style={{ flexShrink: 0 }} />
+                <span>{text}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        {/* Error message */}
-        {errorMsg && (
-          <div
+        {/* Footer note */}
+        <div style={{ position: 'relative', zIndex: 1, fontSize: '0.75rem', color: 'rgba(148,163,184,0.9)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <span>Secure multi-tenant academic platform</span>
+          <button
+            type="button"
+            onClick={() => onNavigate('PARENT')}
             style={{
-              padding: '0.75rem 1rem',
-              borderRadius: '8px',
-              background: 'rgba(239, 68, 68, 0.12)',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-              color: '#fca5a5',
-              fontSize: '0.8125rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              color: '#93c5fd',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Parent Portal →
+          </button>
+        </div>
+      </aside>
+
+      {/* ── Right Sign-In Form Panel ── */}
+      <main
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '2.5rem clamp(1.25rem, 4vw, 3rem)',
+          background: '#f8fafc',
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 420,
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 20,
+            padding: '2rem',
+            boxShadow: '0 20px 50px rgba(15, 23, 42, 0.06)',
+          }}
+        >
+          <div style={{ marginBottom: '1.35rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+              Sign in
+            </h2>
+            <p style={{ margin: '0.3rem 0 0', fontSize: '0.85rem', color: '#64748b' }}>
+              Choose your role and enter your campus credentials.
+            </p>
+          </div>
+
+          {/* Role Switcher Tabs */}
+          <div
+            role="tablist"
+            aria-label="Account role"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gap: '0.35rem',
+              padding: '0.3rem',
+              background: '#f1f5f9',
+              borderRadius: 12,
               marginBottom: '1.25rem',
             }}
           >
-            <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
-            <span role="alert">{errorMsg}</span>
+            {roleConfig.map(({ role, label, Icon }) => {
+              const active = selectedRole === role;
+              return (
+                <button
+                  key={role}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleRoleTabChange(role)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.4rem',
+                    padding: '0.55rem 0.5rem',
+                    borderRadius: 9,
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontSize: '0.8125rem',
+                    fontWeight: active ? 700 : 500,
+                    background: active ? accent : 'transparent',
+                    color: active ? '#ffffff' : '#475569',
+                    boxShadow: active ? `0 4px 10px ${accent}44` : 'none',
+                    transition: 'all 150ms ease',
+                  }}
+                >
+                  <Icon size={14} />
+                  {label}
+                </button>
+              );
+            })}
           </div>
-        )}
 
-        {/* Credential Form */}
-        <form onSubmit={handleLoginSubmit}>
-          {/* Identifier Input */}
-          <div style={{ marginBottom: '1rem' }}>
-            <label
-              htmlFor="institution-code"
-              style={{
-                display: 'block',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                color: '#cbd5e1',
-                marginBottom: '0.4rem',
-              }}
-            >
-              Institution Code <span style={{ color: '#64748b', fontWeight: 400 }}>(optional)</span>
-            </label>
-            <input
-              type="text"
-              id="institution-code"
-              value={institutionCode}
-              onChange={(e) => setInstitutionCode(e.target.value.toUpperCase())}
-              placeholder="e.g. DEMO"
+          <form onSubmit={handleLoginSubmit} style={{ display: 'grid', gap: '1rem' }}>
+            {/* Institution Code with live logo lookup */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                <label htmlFor="login-inst-code" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
+                  Institution Code <span style={{ color: '#94a3b8', fontWeight: 400 }}>(optional)</span>
+                </label>
+                {brandingState === 'FOUND' && branding && (
+                  <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#059669' }}>
+                    ✓ {branding.institution_type === 'SCHOOL' ? 'School' : 'College'}
+                  </span>
+                )}
+                {brandingState === 'LOADING' && (
+                  <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Looking up…</span>
+                )}
+                {brandingState === 'NOT_FOUND' && (
+                  <span style={{ fontSize: '0.7rem', color: '#dc2626' }}>Not found</span>
+                )}
+              </div>
+              <div style={{ position: 'relative' }}>
+                <Building2 size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                <input
+                  id="login-inst-code"
+                  type="text"
+                  value={institutionCode}
+                  onChange={(e) => setInstitutionCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. DEMO or STXAVIER"
+                  autoComplete="organization"
+                  style={{
+                    width: '100%',
+                    padding: '0.65rem 0.75rem 0.65rem 2.25rem',
+                    borderRadius: 10,
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '0.875rem',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Identifier */}
+            <div>
+              <label htmlFor="login-identifier" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
+                {identifierLabel}
+              </label>
+              <div style={{ position: 'relative' }}>
+                {selectedRole === 'ADMIN' ? (
+                  <Mail size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                ) : (
+                  <User size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                )}
+                <input
+                  id="login-identifier"
+                  type="text"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder={identifierPlaceholder}
+                  autoComplete="username"
+                  style={{
+                    width: '100%',
+                    padding: '0.65rem 0.75rem 0.65rem 2.25rem',
+                    borderRadius: 10,
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '0.875rem',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Password */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                <label htmlFor="login-password" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowHelp((v) => !v)}
+                  style={{ background: 'none', border: 'none', padding: 0, fontSize: '0.75rem', fontWeight: 600, color: accent, cursor: 'pointer' }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <div style={{ position: 'relative' }}>
+                <Lock size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  style={{
+                    width: '100%',
+                    padding: '0.65rem 2.5rem 0.65rem 2.25rem',
+                    borderRadius: 10,
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '0.875rem',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  style={{
+                    position: 'absolute',
+                    right: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    color: '#64748b',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    padding: 4,
+                  }}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </div>
+
+            {showHelp && (
+              <div style={{ padding: '0.7rem 0.85rem', borderRadius: 10, background: '#f1f5f9', border: '1px solid #e2e8f0', fontSize: '0.78rem', color: '#475569', lineHeight: 1.45 }}>
+                Contact your institution administrator to issue a temporary password reset. After signing in, you will be prompted to set a new password.
+              </div>
+            )}
+
+            {showTotpField && (
+              <div>
+                <label htmlFor="login-totp" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
+                  Authenticator Code (2FA)
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <KeyRound size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                  <input
+                    id="login-totp"
+                    type="text"
+                    inputMode="numeric"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="6-digit code"
+                    style={{
+                      width: '100%',
+                      padding: '0.65rem 0.75rem 0.65rem 2.25rem',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#0f172a',
+                      fontSize: '0.875rem',
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: 10,
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '0.8rem',
+                  fontWeight: 500,
+                }}
+              >
+                <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoading}
               style={{
                 width: '100%',
-                padding: '0.625rem 0.875rem',
-                background: 'rgba(15, 23, 42, 0.7)',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                borderRadius: '8px',
+                padding: '0.75rem 1rem',
+                borderRadius: 10,
+                border: 'none',
+                background: accent,
                 color: '#ffffff',
-                fontSize: '0.875rem',
-                outline: 'none',
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label htmlFor="identifier"
-              style={{
-                display: 'block',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                color: '#cbd5e1',
-                marginBottom: '0.5rem',
+                fontSize: '0.9rem',
+                fontWeight: 700,
+                cursor: isLoading ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.45rem',
+                boxShadow: `0 6px 16px ${accent}44`,
+                opacity: isLoading ? 0.75 : 1,
+                marginTop: '0.2rem',
               }}
             >
-              {selectedRole === 'STUDENT'
-                ? 'Enrollment Number or Student Email'
-                : selectedRole === 'FACULTY'
-                ? 'Faculty ID or College Email'
-                : 'Administrator Email'}
-            </label>
-            <div style={{ position: 'relative' }}>
-              <div
-                style={{
-                  position: 'absolute',
-                  left: 14,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: '#64748b',
-                  display: 'flex',
-                  alignItems: 'center',
-                }}
-              >
-                {selectedRole === 'STUDENT' ? <User size={16} /> : selectedRole === 'FACULTY' ? <Mail size={16} /> : <KeyRound size={16} />}
+              <span>{isLoading ? 'Signing in…' : `Sign In as ${roleConfig.find((r) => r.role === selectedRole)?.label ?? selectedRole}`}</span>
+              {!isLoading && <ArrowRight size={16} />}
+            </button>
+          </form>
+
+          {SHOW_DEMO_LOGINS && (
+            <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
+                Dev Quick Sign-In
               </div>
-              <input
-                type="text"
-                id="identifier" autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder={
-                  selectedRole === 'STUDENT'
-                    ? 'e.g. EN202401 or aarav.p@student.college.edu'
-                    : selectedRole === 'FACULTY'
-                    ? 'e.g. EMP-101 or sharma.cs@college.edu'
-                    : 'e.g. dean.academics@college.edu'
-                }
-                required
-                style={{
-                  width: '100%',
-                  padding: '0.75rem 1rem 0.75rem 2.6rem',
-                  background: 'rgba(15, 23, 42, 0.7)',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  borderRadius: '8px',
-                  color: '#ffffff',
-                  fontSize: '0.875rem',
-                  outline: 'none',
-                  transition: 'border 0.15s ease',
-                  boxSizing: 'border-box',
-                }}
-                onFocus={(e) => (e.target.style.borderColor = '#3b82f6')}
-                onBlur={(e) => (e.target.style.borderColor = 'rgba(255, 255, 255, 0.12)')}
-              />
-            </div>
-          </div>
-
-          {showTotpField && (
-            <div style={{ marginBottom: '1rem' }}>
-              <label htmlFor="totp-code" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '0.4rem' }}>
-                2FA Verification Code
-              </label>
-              <input
-                type="text"
-                id="totp-code"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="6-digit authenticator code"
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                style={{
-                  width: '100%', padding: '0.625rem 0.875rem', background: 'rgba(15, 23, 42, 0.7)',
-                  border: '1px solid rgba(255, 255, 255, 0.12)', borderRadius: '8px', color: '#ffffff',
-                  fontSize: '0.875rem', outline: 'none', boxSizing: 'border-box',
-                }}
-              />
-            </div>
-          )}
-
-          {/* Password Input */}
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <label htmlFor="password"
-                style={{
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  color: '#cbd5e1',
-                }}
-              >
-                {selectedRole === 'ADMIN' ? 'Security Passkey' : 'Password'}
-              </label>
-              <button type="button" aria-expanded={showHelp} onClick={() => setShowHelp(!showHelp)}
-                style={{ fontSize: '0.75rem', color: '#93c5fd', background: 'transparent', border: 0, cursor: 'pointer' }}>
-                Forgot password?
-              </button>
-            </div>
-            {showHelp && <p role="status" style={{ color: '#cbd5e1', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
-              Contact your administration office for a temporary password.
-            </p>}
-            <div style={{ position: 'relative' }}>
-              <div
-                style={{
-                  position: 'absolute',
-                  left: 14,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: '#64748b',
-                  display: 'flex',
-                  alignItems: 'center',
-                }}
-              >
-                <Lock size={16} />
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleQuickDemoLogin('STUDENT', 'EN202401', 'student123')}>
+                  Student
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleQuickDemoLogin('FACULTY', 'EMP101', 'faculty123')}>
+                  Faculty
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleQuickDemoLogin('ADMIN', 'admin@attendpulse.edu', 'admin123')}>
+                  Admin
+                </button>
               </div>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                id="password" autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                required
-                style={{
-                  width: '100%',
-                  padding: '0.75rem 2.75rem 0.75rem 2.6rem',
-                  background: 'rgba(15, 23, 42, 0.7)',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  borderRadius: '8px',
-                  color: '#ffffff',
-                  fontSize: '0.875rem',
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                }}
-                onFocus={(e) => (e.target.style.borderColor = '#3b82f6')}
-                onBlur={(e) => (e.target.style.borderColor = 'rgba(255, 255, 255, 0.12)')}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                style={{
-                  position: 'absolute',
-                  right: 12,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'none',
-                  border: 'none',
-                  color: '#94a3b8',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  padding: 4,
-                }}
-                title={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
             </div>
+          )}
+
+          <div style={{ marginTop: '1.25rem', textAlign: 'center', fontSize: '0.78rem', color: '#64748b' }}>
+            Are you a parent or guardian?{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('PARENT')}
+              style={{ background: 'none', border: 'none', padding: 0, color: accent, fontWeight: 600, cursor: 'pointer' }}
+            >
+              Open Parent Portal →
+            </button>
           </div>
-
-          {/* Submit Button */}
-          <button
-            type="submit"
-            disabled={isLoading}
-            style={{
-              width: '100%',
-              padding: '0.875rem 1rem',
-              borderRadius: '8px',
-              border: 'none',
-              background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-              color: '#ffffff',
-              fontSize: '0.9375rem',
-              fontWeight: 700,
-              cursor: isLoading ? 'wait' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              boxShadow: '0 4px 14px rgba(37,99,235,0.4)',
-              transition: 'transform 0.15s ease, opacity 0.15s ease',
-              opacity: isLoading ? 0.75 : 1,
-            }}
-          >
-            {isLoading ? (
-              <span>Authenticating...</span>
-            ) : (
-              <>
-                <span>Sign In as {selectedRole === 'STUDENT' ? 'Student' : selectedRole === 'FACULTY' ? 'Faculty' : 'Administrator'}</span>
-                <ArrowRight size={16} />
-              </>
-            )}
-          </button>
-        </form>
-
-        {/* Divider */}
-        {SHOW_DEMO_LOGINS && <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            margin: '1.75rem 0 1.25rem',
-            color: '#64748b',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-          }}
-        >
-          <div style={{ flex: 1, height: 1, background: 'rgba(255,255,255,0.1)' }} />
-          <span style={{ padding: '0 0.75rem' }}>Demo accounts (sample data)</span>
-          <div style={{ flex: 1, height: 1, background: 'rgba(255,255,255,0.1)' }} />
-        </div>}
-
-        {/* Quick Demo Login Cards */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {SHOW_DEMO_LOGINS && selectedRole === 'STUDENT' && (
-            <>
-              {[
-                { name: 'Aarav Patel', roll: 'EN202401', sem: 'Sem 3 · Div A', id: 'EN202401' },
-                { name: 'Priya Sharma', roll: 'EN202402', sem: 'Sem 3 · Div A', id: 'EN202402' },
-                { name: 'Rohan Kulkarni', roll: 'EN202403', sem: 'Sem 3 · Div A · below 75%', id: 'EN202403' },
-              ].map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => handleQuickDemoLogin('STUDENT', s.id, 'password123')}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.625rem 0.875rem',
-                    borderRadius: '8px',
-                    background: 'rgba(255, 255, 255, 0.04)',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
-                    color: '#ffffff',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    transition: 'all 0.12s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'rgba(37, 99, 235, 0.15)';
-                    e.currentTarget.style.borderColor = 'rgba(37, 99, 235, 0.4)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
-                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-                    <div
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: '50%',
-                        background: '#2563eb',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {s.name.split(' ').map((n) => n[0]).join('')}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.8125rem', fontWeight: 600 }}>{s.name} ({s.roll})</div>
-                      <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>{s.sem}</div>
-                    </div>
-                  </div>
-                  <span style={{ fontSize: '0.75rem', color: '#60a5fa', fontWeight: 600 }}>
-                    Sign In →
-                  </span>
-                </button>
-              ))}
-            </>
-          )}
-
-          {SHOW_DEMO_LOGINS && selectedRole === 'FACULTY' && (
-            <>
-              {[
-                { name: 'Prof. Rajesh Sharma', role: 'EMP-101', id: 'EMP-101', dept: 'DBMS & TOC' },
-                { name: 'Dr. Anita Rao', role: 'EMP-102', id: 'EMP-102', dept: 'Operating Systems' },
-                { name: 'Prof. Vikram Patel', role: 'EMP-103', id: 'EMP-103', dept: 'Mathematics III' },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => handleQuickDemoLogin('FACULTY', f.id, 'password123')}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.625rem 0.875rem',
-                    borderRadius: '8px',
-                    background: 'rgba(255, 255, 255, 0.04)',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
-                    color: '#ffffff',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    transition: 'all 0.12s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'rgba(16, 185, 129, 0.15)';
-                    e.currentTarget.style.borderColor = 'rgba(16, 185, 129, 0.4)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
-                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-                    <div
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: '50%',
-                        background: '#059669',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {f.name.split(' ').map((n) => n[0]).slice(0, 2).join('')}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.8125rem', fontWeight: 600 }}>{f.name}</div>
-                      <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>{f.role} · {f.dept}</div>
-                    </div>
-                  </div>
-                  <span style={{ fontSize: '0.75rem', color: '#34d399', fontWeight: 600 }}>
-                    Sign In →
-                  </span>
-                </button>
-              ))}
-            </>
-          )}
-
-          {SHOW_DEMO_LOGINS && selectedRole === 'ADMIN' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('ADMIN', 'dean.academics@college.edu', 'admin2026')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0.75rem 1rem',
-                  borderRadius: '8px',
-                  background: 'rgba(255, 255, 255, 0.04)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  transition: 'all 0.12s ease',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'rgba(217, 119, 6, 0.15)';
-                  e.currentTarget.style.borderColor = 'rgba(217, 119, 6, 0.4)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
-                  e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-                  <div
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: '50%',
-                      background: '#d97706',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.8125rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    DK
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Dr. S. K. Kulkarni</div>
-                    <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>Dean Academics &amp; Institutional Administrator</div>
-                  </div>
-                </div>
-                <span style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 600 }}>
-                  Instant Access →
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('ADMIN', 'superadmin@attendpulse.io', 'superadmin2026')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0.75rem 1rem',
-                  borderRadius: '8px',
-                  background: 'rgba(255, 255, 255, 0.04)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  transition: 'all 0.12s ease',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-                  <div
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: '50%',
-                      background: '#7c3aed',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.8125rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    SA
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Platform Super Admin</div>
-                    <div style={{ fontSize: '0.6875rem', color: '#94a3b8' }}>Multi-Institution SaaS Control Plane</div>
-                  </div>
-                </div>
-                <span style={{ fontSize: '0.75rem', color: '#a78bfa', fontWeight: 600 }}>
-                  Super Admin →
-                </span>
-              </button>
-            </div>
-          )}
         </div>
-      </div>
-
-      {/* Security notice footer */}
-      <div
-        style={{
-          marginTop: '2rem',
-          textAlign: 'center',
-          color: '#64748b',
-          fontSize: '0.75rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '1rem',
-          flexWrap: 'wrap',
-          justifyContent: 'center',
-          position: 'relative',
-          zIndex: 1,
-        }}
-      >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <CheckCircle2 size={13} color="#10b981" /> Face recognition check-in
-        </span>
-        <span>•</span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <CheckCircle2 size={13} color="#10b981" /> Server-signed rotating QR codes
-        </span>
-        <span>•</span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <CheckCircle2 size={13} color="#10b981" /> Role-based access
-        </span>
-        <span>•</span>
-        <button
-          type="button"
-          onClick={() => onNavigate('PARENT')}
-          style={{ background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, padding: 0 }}
-        >
-          Parent Portal →
-        </button>
-      </div>
+      </main>
     </div>
   );
 };

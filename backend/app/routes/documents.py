@@ -204,6 +204,39 @@ def _sanitize_doc(doc: dict) -> dict:
     return out
 
 
+# ── Mode-specific Document Templates ─────────────────────────────────────────
+
+SCHOOL_DOCUMENT_TEMPLATES: list[dict] = [
+    {"code": "TRANSFER_CERT", "name": "Transfer Certificate (TC)", "category": "ADMISSION", "owner_type": "STUDENT", "is_required": True, "description": "Previous school transfer/leaving certificate."},
+    {"code": "PROGRESS_REPORT", "name": "Progress Report Card", "category": "ADMISSION", "owner_type": "STUDENT", "is_required": False, "description": "Previous grade annual progress report."},
+    {"code": "BIRTH_CERT", "name": "Birth Certificate", "category": "IDENTITY", "owner_type": "STUDENT", "is_required": True, "description": "Government-issued birth certificate for age verification."},
+    {"code": "PARENT_MEDICAL_NOTE", "name": "Parent / Medical Leave Note", "category": "MEDICAL", "owner_type": "STUDENT", "is_required": False, "description": "Parent-signed absence note or doctor certificate."},
+    {"code": "BONAFIDE_CERT", "name": "Bonafide Student Certificate", "category": "OTHER", "owner_type": "STUDENT", "is_required": False, "description": "School-issued bonafide certificate."},
+]
+
+COLLEGE_DOCUMENT_TEMPLATES: list[dict] = [
+    {"code": "HALL_TICKET", "name": "Exam Hall Ticket / Admit Card", "category": "ADMISSION", "owner_type": "STUDENT", "is_required": False, "description": "Semester examination admit card."},
+    {"code": "UNI_ID_CARD", "name": "University / College ID Card", "category": "IDENTITY", "owner_type": "STUDENT", "is_required": True, "description": "Official institution photo identity card."},
+    {"code": "CONDONATION_APP", "name": "Attendance Condonation Application", "category": "CONDONATION", "owner_type": "STUDENT", "is_required": False, "description": "Formal request for shortage condonation."},
+    {"code": "MEDICAL_CERT", "name": "Medical Certificate", "category": "MEDICAL", "owner_type": "STUDENT", "is_required": False, "description": "Registered practitioner certificate for medical leave."},
+    {"code": "INTERNSHIP_OD_LETTER", "name": "Internship / On-Duty (OD) Letter", "category": "LEAVE", "owner_type": "STUDENT", "is_required": False, "description": "Approval letter for hackathons, placements, or internships."},
+    {"code": "LEAVING_TRANSCRIPT", "name": "Leaving Certificate / Transcript", "category": "ADMISSION", "owner_type": "STUDENT", "is_required": True, "description": "Prior college leaving certificate or official transcript."},
+]
+
+
+@router.get("/templates")
+def get_document_templates(
+    owner_type: str | None = Query(default=None),
+    actor: Actor = Depends(current_actor),
+):
+    """Return recommended document requirement templates for the institution's mode (SCHOOL vs COLLEGE)."""
+    inst_type = (actor.institution or {}).get("institution_type") or "COLLEGE"
+    templates = SCHOOL_DOCUMENT_TEMPLATES if inst_type == "SCHOOL" else COLLEGE_DOCUMENT_TEMPLATES
+    if owner_type in ("STUDENT", "FACULTY"):
+        templates = [t for t in templates if t["owner_type"] == owner_type]
+    return {"institution_type": inst_type, "templates": templates}
+
+
 # ── Requirements ─────────────────────────────────────────────────────────────
 
 

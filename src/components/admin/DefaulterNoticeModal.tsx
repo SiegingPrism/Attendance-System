@@ -3,6 +3,8 @@ import { useAttendance } from '../../context/AttendanceContext';
 import { X, Printer, Download, AlertTriangle } from 'lucide-react';
 import { exportToCSV } from '../../utils/exportUtils';
 import { computeRecordSummary } from '../../utils/attendanceCalc';
+import { getTerminology } from '../../utils/terminology';
+import { getInstitutionFeatures } from '../../utils/institutionFeatures';
 
 interface DefaulterNoticeModalProps {
   isOpen: boolean;
@@ -10,7 +12,9 @@ interface DefaulterNoticeModalProps {
 }
 
 export const DefaulterNoticeModal: React.FC<DefaulterNoticeModalProps> = ({ isOpen, onClose }) => {
-  const { students, records, minAttendanceThreshold, attendancePolicy } = useAttendance();
+  const { students, records, minAttendanceThreshold, attendancePolicy, currentInstitution } = useAttendance();
+  const terms = getTerminology(currentInstitution?.institution_type);
+  const features = getInstitutionFeatures(currentInstitution?.institution_type);
 
   if (!isOpen) return null;
 
@@ -134,13 +138,13 @@ export const DefaulterNoticeModal: React.FC<DefaulterNoticeModalProps> = ({ isOp
           {/* Official Letterhead */}
           <div style={{ textAlign: 'center', borderBottom: '2px solid var(--gray-900)', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
             <div style={{ fontSize: '0.75rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--gray-600)' }}>
-              Office of the Dean (Academics) &amp; Examination Cell
+              {features.isSchool ? 'Office of the Principal & Parent Relations' : 'Office of the Dean (Academics) & Examination Cell'}
             </div>
             <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--gray-900)', marginTop: 2 }}>
-              COLLEGE OF ENGINEERING &amp; TECHNOLOGY
+              {(currentInstitution?.name || `${terms.institutionLabel} Administration`).toUpperCase()}
             </div>
             <div style={{ fontSize: '0.8125rem', color: 'var(--gray-600)', marginTop: 2 }}>
-              Academic Session 2025–26 · Department of Computer Engineering
+              {terms.periodLabel} 2025–26 · {features.isSchool ? 'Daily Attendance Compliance' : 'Attendance & Examination Compliance'}
             </div>
 
             <div
@@ -157,7 +161,7 @@ export const DefaulterNoticeModal: React.FC<DefaulterNoticeModalProps> = ({ isOp
                 letterSpacing: '0.04em',
               }}
             >
-              OFFICIAL NOTICE: LOW ATTENDANCE DEFAULTERS LIST
+              {features.isSchool ? 'PARENT NOTICE: LOW ATTENDANCE REPORT' : 'OFFICIAL NOTICE: LOW ATTENDANCE DEFAULTERS LIST'}
             </div>
           </div>
 

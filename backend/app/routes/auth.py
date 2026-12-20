@@ -61,6 +61,29 @@ def _set_cookie(response: Response, token: str) -> None:
     )
 
 
+@router.get("/institution-branding")
+def get_institution_branding(code: str = ""):
+    """Public unauthenticated branding lookup so the login page can show an institution's logo and theme."""
+    cleaned = code.strip()
+    if not cleaned:
+        raise HTTPException(400, "Institution code is required.")
+    with transaction(write=False) as conn:
+        inst = row(conn.execute(
+            """SELECT id, name, code, institution_type, primary_color, logo_url, status
+               FROM institutions WHERE code = ? COLLATE NOCASE""",
+            (cleaned,),
+        ).fetchone())
+    if not inst or inst.get("status") == "SUSPENDED":
+        raise HTTPException(404, "Institution not found.")
+    return {
+        "name": inst["name"],
+        "code": inst["code"],
+        "institution_type": inst["institution_type"],
+        "primary_color": inst.get("primary_color") or "#2563eb",
+        "logo_url": inst.get("logo_url") or "",
+    }
+
+
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response):
     key = f"{body.identifier.strip().lower()}|{request.client.host if request.client else ''}"

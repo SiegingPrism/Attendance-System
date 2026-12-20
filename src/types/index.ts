@@ -11,6 +11,7 @@ export interface Institution {
   plan?: string;
   address?: string;
   primary_color?: string;
+  logo_url?: string;
   min_attendance_threshold?: number;
   created_at?: string;
 }

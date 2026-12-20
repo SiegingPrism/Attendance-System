@@ -25,6 +25,7 @@ import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
 import { estimateUpcomingLectures, filterRecordsByTerm } from '../../utils/attendanceCalc';
 import { exportStudentTimetableICS } from '../../utils/exportUtils';
 import { getTerminology } from '../../utils/terminology';
+import { getInstitutionFeatures } from '../../utils/institutionFeatures';
 
 export const StudentDashboard: React.FC = () => {
   const {
@@ -49,6 +50,7 @@ export const StudentDashboard: React.FC = () => {
     currentInstitution,
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
+  const features = getInstitutionFeatures(currentInstitution?.institution_type);
 
   const [isQRScannerOpen, setIsQRScannerOpen] = useState(false);
   const [isCorrectionOpen, setIsCorrectionOpen] = useState(false);
@@ -138,20 +140,22 @@ export const StudentDashboard: React.FC = () => {
               ))}
             </select>
           )}
-          <button
-            className="btn btn-primary"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.375rem',
-              background: activeSession ? 'linear-gradient(135deg, #16a34a, #059669)' : undefined,
-              boxShadow: activeSession ? '0 0 12px rgba(22, 163, 74, 0.35)' : undefined,
-            }}
-            onClick={() => setIsQRScannerOpen(true)}
-          >
-            <QrCode size={14} />
-            {activeSession ? 'Live Lecture: Scan QR Now' : 'Scan Attendance QR'}
-          </button>
+          {features.showSelfQRScan && (
+            <button
+              className="btn btn-primary"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.375rem',
+                background: activeSession ? 'linear-gradient(135deg, #16a34a, #059669)' : undefined,
+                boxShadow: activeSession ? '0 0 12px rgba(22, 163, 74, 0.35)' : undefined,
+              }}
+              onClick={() => setIsQRScannerOpen(true)}
+            >
+              <QrCode size={14} />
+              {activeSession ? 'Live Lecture: Scan QR Now' : 'Scan Attendance QR'}
+            </button>
+          )}
           <button
             className="btn btn-secondary"
             style={{
@@ -171,7 +175,7 @@ export const StudentDashboard: React.FC = () => {
             <Calendar size={14} /> Academic Calendar
           </button>
           <button className="btn btn-secondary" onClick={() => setIsApplyLeaveOpen(true)}>
-            <FileText size={14} /> Apply for Leave / OD
+            <FileText size={14} /> {features.isSchool ? 'Parent / Medical Leave' : 'Apply for Leave / OD'}
           </button>
           <button className="btn btn-secondary" onClick={() => setIsCorrectionOpen(true)}>
             <HelpCircle size={14} /> Request Correction
@@ -197,8 +201,8 @@ export const StudentDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* ── Active Lecture QR Attendance Banner ─────────── */}
-      {activeSession && (
+      {/* ── Active Lecture QR Attendance Banner (College only) ─── */}
+      {features.showSelfQRScan && activeSession && (
         <div
           style={{
             display: 'flex',
@@ -529,27 +533,65 @@ export const StudentDashboard: React.FC = () => {
             ))}
           </div>
 
-          <button
-            type="button"
-            className={`btn btn-sm ${overall.is_low_attendance ? 'btn-secondary' : 'btn-primary'}`}
-            style={{ width: '100%', marginTop: '0.625rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
-            onClick={() => setIsHallTicketOpen(true)}
-          >
-            <Award size={14} /> {overall.is_low_attendance ? 'Check Detention Status' : 'Official Exam Hall Ticket'}
-          </button>
+          {features.showHallTicket && (
+            <button
+              type="button"
+              className={`btn btn-sm ${overall.is_low_attendance ? 'btn-secondary' : 'btn-primary'}`}
+              style={{ width: '100%', marginTop: '0.625rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
+              onClick={() => setIsHallTicketOpen(true)}
+            >
+              <Award size={14} /> {overall.is_low_attendance ? 'Check Detention Status' : 'Official Exam Hall Ticket'}
+            </button>
+          )}
 
-          {/* Interactive What-If Simulation Card */}
-          <div style={{ marginTop: '0.875rem' }}>
-            <AttendanceCalculatorCard
-              present={overall.total_present}
-              conducted={overall.total_conducted}
-              defaultThreshold={minAttendanceThreshold}
-              upcomingLectures={upcomingForecast.total}
-              holidaysExcluded={upcomingForecast.holidaysExcluded}
-              extraIncluded={upcomingForecast.extraIncluded}
-              subjects={subjectPredictorOptions}
-            />
-          </div>
+          {/* College: What-If Simulation Card / School: Parent Portal Summary Card */}
+          {features.showBunkCalculator ? (
+            <div style={{ marginTop: '0.875rem' }}>
+              <AttendanceCalculatorCard
+                present={overall.total_present}
+                conducted={overall.total_conducted}
+                defaultThreshold={minAttendanceThreshold}
+                upcomingLectures={upcomingForecast.total}
+                holidaysExcluded={upcomingForecast.holidaysExcluded}
+                extraIncluded={upcomingForecast.extraIncluded}
+                subjects={subjectPredictorOptions}
+              />
+            </div>
+          ) : features.emphasizeParentPortal && (
+            <div
+              style={{
+                marginTop: '0.875rem',
+                padding: '0.875rem 1rem',
+                background: 'var(--blue-50)',
+                border: '1px solid var(--blue-200)',
+                borderRadius: 'var(--r-md)',
+              }}
+            >
+              <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--blue-900)', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+                <KeyRound size={14} color="var(--blue-600)" /> Parent / Guardian Access
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--gray-600)', margin: '0.35rem 0 0.625rem', lineHeight: 1.45 }}>
+                Share a live 30-day attendance link with a parent or guardian to view daily roll call, leave updates, and school notices.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ width: '100%' }}
+                onClick={async () => {
+                  const res = await createParentLink(currentStudent.id);
+                  const link = `${window.location.origin}${window.location.pathname}#/parent?token=${res.token}`;
+                  try {
+                    await navigator.clipboard.writeText(link);
+                    setLeaveToastMsg(`Parent Portal link copied (valid 30 days): ${res.token}`);
+                  } catch {
+                    window.prompt('Copy this 30-day Parent Portal link:', link);
+                  }
+                }}
+              >
+                <KeyRound size={13} /> Share Parent Portal Link
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right — Today's Schedule Timetable */}
@@ -557,7 +599,7 @@ export const StudentDashboard: React.FC = () => {
           <div className="section-head" style={{ marginBottom: '0.875rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div>
               <div className="section-title">
-                <Calendar size={16} color="var(--blue-600)" /> Today's Lecture Timetable
+                <Calendar size={16} color="var(--blue-600)" /> Today's {terms.lectureLabel} Timetable
               </div>
               <div className="section-subtitle">
                 {terms.cohortUnit} {currentStudent.semester} · {terms.groupUnit} {currentStudent.division} · Room schedules
@@ -746,7 +788,7 @@ export const StudentDashboard: React.FC = () => {
                       >
                         <CheckCircle2 size={13} /> Present
                       </span>
-                    ) : isActive ? (
+                    ) : isActive && features.showSelfQRScan ? (
                       <button
                         type="button"
                         className="btn btn-xs btn-primary"
@@ -1062,10 +1104,10 @@ export const StudentDashboard: React.FC = () => {
       )}
       </div>
 
-      <StudentEligibilityCard />
+      {features.showComponentEligibility && <StudentEligibilityCard />}
       <StudentResultsCard studentId={currentStudent.id} />
-      <DocumentsPanel ownerType="STUDENT" ownerId={currentStudent.id} heading="My Admission & Supporting Documents" />
-      <StudentBatchesCard />
+      <DocumentsPanel ownerType="STUDENT" ownerId={currentStudent.id} heading={features.isSchool ? 'My School & Medical Documents' : 'My Admission & Supporting Documents'} />
+      {features.showBatchesAndLabs && <StudentBatchesCard />}
       <StudentSyllabusCard />
 
       {/* Modal for submitting correction / OD requests */}
@@ -1074,12 +1116,14 @@ export const StudentDashboard: React.FC = () => {
       {/* Modal for Official Printable Report */}
       <OfficialReportModal isOpen={isReportModalOpen} onClose={() => setIsReportModalOpen(false)} />
 
-      {/* Modal for Official Examination Admit Card / Hall Ticket & Detention Warning */}
-      <HallTicketModal
-        isOpen={isHallTicketOpen}
-        onClose={() => setIsHallTicketOpen(false)}
-        student={currentStudent}
-      />
+      {/* Modal for Official Examination Admit Card / Hall Ticket & Detention Warning (College only) */}
+      {features.showHallTicket && (
+        <HallTicketModal
+          isOpen={isHallTicketOpen}
+          onClose={() => setIsHallTicketOpen(false)}
+          student={currentStudent}
+        />
+      )}
 
       {/* Modal for Applying for Medical / Duty Leave */}
       <ApplyLeaveModal
@@ -1104,10 +1148,12 @@ export const StudentDashboard: React.FC = () => {
       />
 
       {/* Modal: Live Lecture QR Scanner */}
-      <QRScannerModal
-        isOpen={isQRScannerOpen}
-        onClose={() => setIsQRScannerOpen(false)}
-      />
+      {features.showSelfQRScan && (
+        <QRScannerModal
+          isOpen={isQRScannerOpen}
+          onClose={() => setIsQRScannerOpen(false)}
+        />
+      )}
     </div>
   );
 };

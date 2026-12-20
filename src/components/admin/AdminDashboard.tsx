@@ -39,6 +39,7 @@ import { SyllabusTab } from './SyllabusTab';
 import { BatchesTab } from './BatchesTab';
 import { ExamEligibilityTab } from './ExamEligibilityTab';
 import { getTerminology } from '../../utils/terminology';
+import { getInstitutionFeatures } from '../../utils/institutionFeatures';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -50,6 +51,7 @@ export const AdminDashboard: React.FC = () => {
     permissions,
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
+  const features = getInstitutionFeatures(currentInstitution?.institution_type);
   const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
 
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'BATCHES' | 'SYLLABUS' | 'EXAMS' | 'RESULTS' | 'MONTHLY' | 'DOCUMENTS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
@@ -159,6 +161,15 @@ export const AdminDashboard: React.FC = () => {
       void loadMissedSessions(missedDays);
     }
   }, [activeTab, missedDays, loadMissedSessions]);
+
+  useEffect(() => {
+    if (
+      (activeTab === 'BATCHES' && !features.showBatchesAndLabs) ||
+      (activeTab === 'EXAMS' && !features.showComponentEligibility)
+    ) {
+      setActiveTab('REPORTS');
+    }
+  }, [activeTab, features.showBatchesAndLabs, features.showComponentEligibility]);
 
   const [studentSearch, setStudentSearch] = useState('');
   const [facultySearch, setFacultySearch] = useState('');
@@ -313,7 +324,10 @@ export const AdminDashboard: React.FC = () => {
       <div className="page-header">
         <div className="page-header-left">
           <h1>Administration Console</h1>
-          <p>Academic Year 2025–26 · College-wide attendance management and reporting</p>
+          <p>
+            Academic Year 2025–26 · {terms.institutionLabel}-wide attendance management and reporting
+            {features.isSchool ? ' · Daily Roll-Call Mode' : ''}
+          </p>
         </div>
         <div className="page-header-actions">
           {can('students.manage') && (
@@ -330,11 +344,13 @@ export const AdminDashboard: React.FC = () => {
             <Calendar size={14} /> Academic Calendar
           </button>
           <button className="btn btn-secondary" onClick={() => setIsDefaulterNoticeOpen(true)}>
-            <AlertTriangle size={14} /> Defaulter Notice
+            <AlertTriangle size={14} /> {features.isSchool ? 'Low Attendance Notice' : 'Defaulter Notice'}
           </button>
-          <button className="btn btn-secondary" onClick={() => setIsDetentionModalOpen(true)}>
-            <ShieldAlert size={14} /> Exam Detention List
-          </button>
+          {features.showExamDetention && (
+            <button className="btn btn-secondary" onClick={() => setIsDetentionModalOpen(true)}>
+              <ShieldAlert size={14} /> Exam Detention List
+            </button>
+          )}
           <button className="btn btn-secondary" onClick={handleExport}>
             <Download size={14} /> Export CSV
           </button>
@@ -431,7 +447,7 @@ export const AdminDashboard: React.FC = () => {
           { label: 'Enrolled Students', value: students.length,   sub: currentInstitution?.name ?? 'Active Workspace', accent: 'var(--blue-600)',  bg: 'var(--blue-50)',  bdr: 'var(--blue-100)' },
           { label: terms.teacherLabelPlural, value: facultyList.length, sub: 'Active staff',             accent: 'var(--gray-800)', bg: 'var(--gray-50)', bdr: 'var(--gray-200)' },
           { label: `${terms.institutionLabel} Avg.`, value: `${collegeAvg}%`,  sub: `${subjects.length} subjects tracked`,  accent: collegeAvg >= 75 ? 'var(--green-600)' : 'var(--amber-600)', bg: collegeAvg >= 75 ? 'var(--green-50)' : 'var(--amber-50)', bdr: collegeAvg >= 75 ? 'var(--green-200)' : 'var(--amber-200)' },
-          { label: 'Defaulters (<75%)', value: defaulters,         sub: 'exam eligibility at risk', accent: defaulters > 0 ? 'var(--red-600)' : 'var(--green-600)', bg: defaulters > 0 ? 'var(--red-50)' : 'var(--green-50)', bdr: defaulters > 0 ? 'var(--red-200)' : 'var(--green-200)' },
+          { label: `${features.isSchool ? 'Low Attendance' : 'Defaulters'} (<${Math.round(minAttendanceThreshold * 100)}%)`, value: defaulters, sub: features.isSchool ? 'parent follow-up advised' : 'exam eligibility at risk', accent: defaulters > 0 ? 'var(--red-600)' : 'var(--green-600)', bg: defaulters > 0 ? 'var(--red-50)' : 'var(--green-50)', bdr: defaulters > 0 ? 'var(--red-200)' : 'var(--green-200)' },
         ].map((k, i) => (
           <div key={i} style={{ background: k.bg, border: `1px solid ${k.bdr}`, borderRadius: 'var(--r-lg)', padding: '1.125rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <span style={{ fontSize: '0.75rem', fontWeight: 600, color: k.accent, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{k.label}</span>
@@ -452,9 +468,9 @@ export const AdminDashboard: React.FC = () => {
             { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap,   show: can('students.view') },
             { id: 'FACULTY',  label: terms.teacherLabelPlural, Icon: Users,       show: can('faculty.view') },
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar,        show: can('classes.view') },
-            { id: 'BATCHES',  label: 'Batches & Labs',     Icon: Layers,          show: can('classes.view') },
+            { id: 'BATCHES',  label: 'Batches & Labs',     Icon: Layers,          show: can('classes.view') && features.showBatchesAndLabs },
             { id: 'SYLLABUS', label: 'Syllabus',           Icon: BookOpen,        show: can('classes.view') },
-            { id: 'EXAMS',    label: 'Exams & Eligibility',Icon: ShieldAlert,     show: can('reports.view') },
+            { id: 'EXAMS',    label: 'Exams & Eligibility',Icon: ShieldAlert,     show: can('reports.view') && features.showComponentEligibility },
             { id: 'RESULTS',  label: 'Results',            Icon: GraduationCap,   show: can('reports.view') },
             { id: 'MONTHLY',  label: 'Monthly Reports',    Icon: Send,            show: can('reports.view') },
             { id: 'DOCUMENTS',label: 'Documents',          Icon: FileText,        show: can('students.manage') || can('faculty.manage') || can('settings.manage') },
@@ -489,13 +505,15 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="btn btn-secondary btn-sm" onClick={() => setIsDefaulterNoticeOpen(true)}>
-                   <AlertTriangle size={13} /> Defaulter Notice Board
+                   <AlertTriangle size={13} /> {features.isSchool ? 'Attendance Notice Board' : 'Defaulter Notice Board'}
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => setIsDetentionModalOpen(true)}>
-                   <ShieldAlert size={13} /> Exam Detention List
-                </button>
+                {features.showExamDetention && (
+                  <button className="btn btn-secondary btn-sm" onClick={() => setIsDetentionModalOpen(true)}>
+                     <ShieldAlert size={13} /> Exam Detention List
+                  </button>
+                )}
                 <button className="btn btn-secondary btn-sm" onClick={() => setIsDispatchModalOpen(true)}>
-                   <Send size={13} /> Dispatch Warnings
+                   <Send size={13} /> {features.isSchool ? 'Notify Parents' : 'Dispatch Warnings'}
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={handleExportPDF}><Printer size={13} /> Export PDF</button>
                 <button className="btn btn-primary btn-sm" onClick={handleExport}><Download size={13} /> Export CSV</button>
@@ -1440,11 +1458,11 @@ export const AdminDashboard: React.FC = () => {
         {/* ── SETTINGS ── */}
         {activeTab === 'ROLES' && <RolesPermissionsTab />}
 
-        {activeTab === 'BATCHES' && <BatchesTab />}
+        {activeTab === 'BATCHES' && features.showBatchesAndLabs && <BatchesTab />}
 
         {activeTab === 'SYLLABUS' && <SyllabusTab />}
 
-        {activeTab === 'EXAMS' && <ExamEligibilityTab />}
+        {activeTab === 'EXAMS' && features.showComponentEligibility && <ExamEligibilityTab />}
 
         {activeTab === 'RESULTS' && <ResultsTab />}
 
@@ -1861,11 +1879,13 @@ export const AdminDashboard: React.FC = () => {
         onClose={() => setIsDefaulterNoticeOpen(false)}
       />
 
-      {/* Modal: Official Exam Detention List */}
-      <DetentionListModal
-        isOpen={isDetentionModalOpen}
-        onClose={() => setIsDetentionModalOpen(false)}
-      />
+      {/* Modal: Official Exam Detention List (College only) */}
+      {features.showExamDetention && (
+        <DetentionListModal
+          isOpen={isDetentionModalOpen}
+          onClose={() => setIsDetentionModalOpen(false)}
+        />
+      )}
 
       {/* Modal: Academic Calendar & Holidays (Admin Manageable) */}
       <AcademicCalendarModal

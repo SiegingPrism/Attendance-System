@@ -28,6 +28,7 @@ import { ProgressBar } from '../common/ProgressBar';
 import { CollegeClass } from '../../types';
 import { StartSessionOptions } from '../../context/AttendanceContext';
 import { getTerminology } from '../../utils/terminology';
+import { getInstitutionFeatures } from '../../utils/institutionFeatures';
 
 export const FacultyDashboard: React.FC = () => {
   const {
@@ -41,6 +42,7 @@ export const FacultyDashboard: React.FC = () => {
     currentInstitution, attendancePolicy, minAttendanceThreshold,
   } = useAttendance();
   const terms = getTerminology(currentInstitution?.institution_type);
+  const features = getInstitutionFeatures(currentInstitution?.institution_type);
 
   const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
   const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
@@ -113,7 +115,7 @@ export const FacultyDashboard: React.FC = () => {
   const handleConfirmRemove = (cls: CollegeClass) => {
     const sub = subjects.find((s) => s.id === cls.subject_id);
     const ok = window.confirm(
-      `Are you sure you want to remove "${sub?.name || 'this class'}" (Sem ${cls.semester}, Div ${cls.division}) from your schedule?`
+      `Are you sure you want to remove "${sub?.name || 'this class'}" (${terms.cohortUnit} ${cls.semester}, ${terms.groupUnit} ${cls.division}) from your schedule?`
     );
     if (ok) {
       removeClass(cls.id);
@@ -205,8 +207,11 @@ export const FacultyDashboard: React.FC = () => {
       {/* ── Page Header ─────────────────────────── */}
       <div className="page-header">
         <div className="page-header-left">
-          <h1>Faculty Dashboard</h1>
-          <p>{currentFaculty.name} · {currentFaculty.department_id} · {myClasses.length} classes assigned</p>
+          <h1>{terms.teacherLabel} Dashboard</h1>
+          <p>
+            {currentFaculty.name} · {currentFaculty.department_id} · {myClasses.length} {terms.lectureLabelPlural.toLowerCase()} assigned
+            {features.showDailyRollCallFocus ? ' · Daily Roll-Call Mode' : ''}
+          </p>
         </div>
         <div className="page-header-actions">
           {activeSession && (
@@ -221,7 +226,7 @@ export const FacultyDashboard: React.FC = () => {
             </>
           )}
           <button className="btn btn-secondary" onClick={() => setIsLeaveInboxOpen(true)}>
-            <FileText size={14} /> Duty &amp; Medical Leaves
+            <FileText size={14} /> {features.isSchool ? 'Parent & Medical Leaves' : 'Duty & Medical Leaves'}
             {pendingLeavesCount > 0 && (
               <span style={{ background: 'var(--red-500)', color: '#fff', fontSize: '0.6875rem', fontWeight: 700, padding: '0.1rem 0.45rem', borderRadius: 'var(--r-full)', marginLeft: 6 }}>
                 {pendingLeavesCount}
@@ -232,13 +237,16 @@ export const FacultyDashboard: React.FC = () => {
             <Calendar size={14} /> Academic Calendar
           </button>
           <button className="btn btn-secondary" onClick={() => setIsExtraClassModalOpen(true)}>
-            <Clock size={14} /> + Extra Class
+            <Clock size={14} /> {features.isSchool ? '+ Extra Period' : '+ Extra Class'}
           </button>
           <button className="btn btn-secondary" onClick={() => setIsSubstituteModalOpen(true)}>
             <Users size={14} /> Assign Substitute
           </button>
-          <button className="btn btn-secondary" onClick={() => { setSelectedClassForAttendance(null); setIsQuickAttendanceOpen(true); }}>
-            <CheckCheck size={14} /> Quick Roll Call
+          <button
+            className={`btn ${features.showDailyRollCallFocus ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => { setSelectedClassForAttendance(null); setIsQuickAttendanceOpen(true); }}
+          >
+            <CheckCheck size={14} /> {features.showDailyRollCallFocus ? 'Daily Homeroom Roll Call' : 'Quick Roll Call'}
           </button>
           <button className="btn btn-secondary" onClick={() => setIsImportTimetableOpen(true)}>
             <Upload size={14} /> Import Timetable

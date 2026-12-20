@@ -173,6 +173,13 @@ def require_permission(actor: Actor, permission: str) -> None:
         raise HTTPException(403, f"Missing required permission: {permission}")
 
 
+def require_college_mode(actor: Actor, feature: str = "This feature") -> None:
+    """Reject College-only operations when the active institution is in SCHOOL mode."""
+    inst_type = (actor.institution or {}).get("institution_type")
+    if inst_type == "SCHOOL":
+        raise HTTPException(403, f"{feature} is only available in College mode.")
+
+
 def require_class_access(
     conn: sqlite3.Connection,
     actor: Actor,

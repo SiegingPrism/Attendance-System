@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import new_id, now_iso, row, transaction
-from ..deps import Actor, current_actor, require_permission, require_roles
+from ..deps import Actor, current_actor, require_college_mode, require_permission, require_roles
 from ..services import all_rows, get_institution_policy, get_institution_threshold, log_audit, status_credit, term_record_filter
 
 router = APIRouter(prefix="/api", tags=["exams"])
@@ -321,6 +321,8 @@ def get_exam_eligibility(exam_id: str, actor: Actor = Depends(current_actor)):
 def set_eligibility_decision(exam_id: str, body: DecisionIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "settings.manage")
+    if body.decision == "DETAINED":
+        require_college_mode(actor, "Exam detention decisions")
     with transaction() as conn:
         exam = row(conn.execute("SELECT * FROM exams WHERE id = ? AND institution_id = ?", (exam_id, actor.institution_id)).fetchone())
         if not exam:

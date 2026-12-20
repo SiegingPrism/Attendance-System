@@ -2,7 +2,7 @@ import { readDetails, profileTemplate } from '../../utils/profileFields';
 import React, { useCallback, useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  CheckCircle2, Circle, Download, Palette, Plus, Rocket, RotateCcw, Sparkles, Building2, Upload, AlertTriangle,
+  CheckCircle2, Circle, Download, Palette, Plus, Rocket, RotateCcw, Sparkles, Building2, Upload, AlertTriangle, Trash2,
 } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAttendance } from '../../context/AttendanceContext';
@@ -70,6 +70,7 @@ export const OnboardingWizardTab: React.FC = () => {
   const [instType, setInstType] = useState<InstitutionType>('COLLEGE');
   const [address, setAddress] = useState('');
   const [primaryColor, setPrimaryColor] = useState('#2563eb');
+  const [logoUrl, setLogoUrl] = useState('');
   const [timezone, setTimezone] = useState('UTC');
   const [thresholdPct, setThresholdPct] = useState(75);
 
@@ -85,6 +86,7 @@ export const OnboardingWizardTab: React.FC = () => {
       setInstType(data.institution.institution_type ?? 'COLLEGE');
       setAddress(data.institution.address ?? '');
       setPrimaryColor(data.institution.primary_color ?? '#2563eb');
+      setLogoUrl(data.institution.logo_url ?? '');
       setTimezone(data.institution.timezone ?? 'UTC');
       setThresholdPct(Math.round((data.institution.min_attendance_threshold ?? 0.75) * 100));
     } catch (err) {
@@ -112,6 +114,56 @@ export const OnboardingWizardTab: React.FC = () => {
       });
       await Promise.all([load(), refresh()]);
       setNotice('Institution branding and configuration saved.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Logo image must be 2 MB or smaller.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/onboarding/logo', {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || 'Failed to upload logo.');
+      }
+      const data = await res.json();
+      setLogoUrl(data.logo_url || '');
+      await Promise.all([load(), refresh()]);
+      setNotice('Institution logo uploaded. It will now appear on the login page and navbar.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('DELETE', '/api/onboarding/logo');
+      setLogoUrl('');
+      await Promise.all([load(), refresh()]);
+      setNotice('Institution logo removed.');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -392,6 +444,45 @@ export const OnboardingWizardTab: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Palette size={18} color="var(--blue-600)" />
           <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Institution Branding &amp; Configuration</h3>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', padding: '0.85rem', borderRadius: 'var(--r-md)', background: 'var(--gray-50)', border: '1px solid var(--gray-200)' }}>
+          <div
+            style={{
+              width: 68,
+              height: 68,
+              borderRadius: 'var(--r-md)',
+              border: '1px dashed var(--gray-300)',
+              background: '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              flexShrink: 0,
+            }}
+          >
+            {logoUrl ? (
+              <img src={logoUrl} alt={`${name || 'Institution'} logo`} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 4 }} />
+            ) : (
+              <Building2 size={24} color="var(--gray-400)" />
+            )}
+          </div>
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--gray-900)' }}>Institution Logo</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', marginTop: 2 }}>
+              PNG, JPEG, or WebP (max 2 MB). Displayed on your login page and portal header.
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+              <label className="btn btn-secondary btn-sm" style={{ cursor: busy ? 'not-allowed' : 'pointer', margin: 0 }}>
+                <Upload size={13} /> {logoUrl ? 'Replace Logo' : 'Upload Logo'}
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => void handleUploadLogo(e)} disabled={busy} style={{ display: 'none' }} />
+              </label>
+              {logoUrl && (
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleRemoveLogo()}>
+                  <Trash2 size={13} /> Remove
+                </button>
+              )}
+            </div>
+          </div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
           <input required className="input" placeholder="Institution Name" value={name} onChange={(e) => setName(e.target.value)} />

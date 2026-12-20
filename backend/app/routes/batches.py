@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ..db import new_id, now_iso, row, transaction
-from ..deps import Actor, current_actor, require_class_access, require_permission, require_roles
+from ..deps import Actor, current_actor, require_class_access, require_college_mode, require_permission, require_roles
 from ..services import all_rows, enrolled_student_ids, get_institution_policy, get_institution_threshold, log_audit, status_credit, term_record_filter
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
@@ -96,6 +96,7 @@ def list_batches(
 
 @router.post("")
 def create_batch(body: BatchIn, actor: Actor = Depends(current_actor)):
+    require_college_mode(actor, "Batches & lab management")
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "classes.manage")
     with transaction() as conn:
@@ -120,6 +121,7 @@ def create_batch(body: BatchIn, actor: Actor = Depends(current_actor)):
 
 @router.delete("/{batch_id}")
 def delete_batch(batch_id: str, actor: Actor = Depends(current_actor)):
+    require_college_mode(actor, "Batches & lab management")
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "classes.manage")
     with transaction() as conn:
@@ -134,6 +136,7 @@ def delete_batch(batch_id: str, actor: Actor = Depends(current_actor)):
 @router.post("/auto-split")
 def auto_split_class(body: AutoSplitIn, actor: Actor = Depends(current_actor)):
     """Automatically divide a class's enrolled students into N balanced batches."""
+    require_college_mode(actor, "Batches & lab management")
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "classes.manage")
     today = now_iso()[:10]
@@ -213,6 +216,7 @@ def list_batch_members(
 @router.post("/{batch_id}/members")
 def assign_student_to_batch(batch_id: str, body: BatchMemberIn, actor: Actor = Depends(current_actor)):
     """Assign or transfer a student to a batch while preserving prior batch membership history."""
+    require_college_mode(actor, "Batches & lab management")
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "classes.manage")
     eff_from = body.effective_from or now_iso()[:10]
@@ -297,6 +301,7 @@ def list_experiments(class_id: str | None = Query(default=None), actor: Actor = 
 
 @router.post("/experiments")
 def create_experiment(body: ExperimentIn, actor: Actor = Depends(current_actor)):
+    require_college_mode(actor, "Batches & lab management")
     require_roles(actor, "FACULTY", "ADMIN", "SUPER_ADMIN")
     with transaction() as conn:
         cls = require_class_access(conn, actor, body.class_id)
@@ -323,6 +328,7 @@ class ExperimentUpdateIn(BaseModel):
 
 @router.put("/experiments/{exp_id}")
 def update_experiment(exp_id: str, body: ExperimentUpdateIn, actor: Actor = Depends(current_actor)):
+    require_college_mode(actor, "Batches & lab management")
     require_roles(actor, "FACULTY", "ADMIN", "SUPER_ADMIN")
     with transaction() as conn:
         exp = row(conn.execute("SELECT * FROM batch_experiments WHERE id = ? AND institution_id = ?", (exp_id, actor.institution_id)).fetchone())

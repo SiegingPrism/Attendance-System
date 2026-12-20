@@ -99,8 +99,19 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
             onClick={() => onNavigate && onNavigate(isAuthenticated ? (currentRole as AppRoute) : 'LOGIN')}
             title={isAuthenticated ? `Current: ${currentRole} Portal` : 'Click to go to Login'}
           >
-            <div className="brand-icon-wrapper">
-              <QrCode size={17} />
+            <div
+              className="brand-icon-wrapper"
+              style={currentInstitution?.logo_url ? { background: '#fff', border: '1px solid var(--gray-200)', padding: 2, overflow: 'hidden' } : undefined}
+            >
+              {currentInstitution?.logo_url ? (
+                <img
+                  src={currentInstitution.logo_url}
+                  alt={`${currentInstitution.name} logo`}
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                />
+              ) : (
+                <QrCode size={17} />
+              )}
             </div>
             <div>
               <div className="brand-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
