@@ -16,6 +16,8 @@ PERMISSION_CATALOG: list[dict[str, str]] = [
     {"key": "settings.manage", "label": "Manage Thresholds & Notices", "category": "Governance"},
     {"key": "audit.view", "label": "View Audit Logs", "category": "Governance"},
     {"key": "roles.manage", "label": "Manage Custom Roles & Invites", "category": "Governance"},
+    {"key": "documents.view", "label": "View & Download Documents", "category": "Documents"},
+    {"key": "documents.manage", "label": "Verify, Delete & Manage Documents", "category": "Documents"},
 ]
 
 ALL_PERMISSION_KEYS: set[str] = {p["key"] for p in PERMISSION_CATALOG}
@@ -41,7 +43,7 @@ ROLE_PRESETS: list[dict[str, object]] = [
         "permissions": [
             "students.view", "students.manage", "faculty.view", "faculty.manage",
             "classes.view", "classes.manage", "attendance.take", "attendance.edit",
-            "reports.view", "reports.export", "audit.view",
+            "reports.view", "reports.export", "audit.view", "documents.view", "documents.manage",
         ],
     },
     {

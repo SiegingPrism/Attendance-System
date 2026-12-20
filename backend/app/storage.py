@@ -37,12 +37,20 @@ def build_storage_key(institution_id: str, owner_type: str, owner_id: str, doc_i
     )
 
 
+def _is_production() -> bool:
+    return (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or "").strip().lower() in ("production", "prod")
+
+
 def _supabase_config() -> tuple[str, str, str] | None:
     url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
     key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     bucket = (os.getenv("SUPABASE_STORAGE_BUCKET") or "attendpulse-private-docs").strip()
     if url and key:
         return url, key, bucket
+    if _is_production():
+        raise RuntimeError(
+            "Production private document storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
+        )
     return None
 
 
@@ -117,10 +125,11 @@ def get_private_bytes(storage_backend: str, storage_key: str) -> bytes:
 
 
 def delete_private_bytes(storage_backend: str, storage_key: str) -> None:
+    """Delete stored document bytes and raise RuntimeError if removal cannot be confirmed."""
     if storage_backend == "SUPABASE_PRIVATE":
         cfg = _supabase_config()
         if not cfg:
-            return
+            raise RuntimeError("Supabase private storage credentials are not configured.")
         url, key, bucket = cfg
         endpoint = f"{url}/storage/v1/object/{bucket}/{storage_key}"
         req = urllib.request.Request(
@@ -131,11 +140,17 @@ def delete_private_bytes(storage_backend: str, storage_key: str) -> None:
         try:
             with urllib.request.urlopen(req, timeout=15):
                 return
-        except urllib.error.HTTPError:
-            return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return  # Already absent
+            raise RuntimeError(f"Private storage deletion failed: HTTP {exc.code}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Private storage deletion unreachable: {exc.reason}") from exc
     path = _local_path(storage_key)
     try:
         if path.is_file():
             path.unlink()
-    except OSError:
-        pass
+        if path.exists():
+            raise RuntimeError("Stored file could not be removed from disk.")
+    except OSError as exc:
+        raise RuntimeError(f"Local private storage deletion failed: {exc}") from exc

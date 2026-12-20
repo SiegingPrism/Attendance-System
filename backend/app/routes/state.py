@@ -173,7 +173,13 @@ def get_state(actor: Actor = Depends(current_actor)):
             "leave_applications": lambda c: all_rows(
                 c, "SELECT * FROM leave_applications WHERE student_id = ? ORDER BY applied_at DESC", (sid,)),
             "notifications": lambda c: all_rows(
-                c, "SELECT id, subject, body, channel, created_at FROM notifications WHERE student_id = ? ORDER BY created_at DESC LIMIT 10", (sid,)),
+                c,
+                """SELECT id, subject, body, channel, created_at
+                   FROM notifications
+                   WHERE student_id = ? AND channel != 'PARENT_COMMUNICATION'
+                   ORDER BY created_at DESC LIMIT 10""",
+                (sid,),
+            ),
             "lecture_overrides": lambda c: all_rows(
                 c, f"SELECT * FROM lecture_overrides WHERE class_id IN ({my_classes}) ORDER BY original_date DESC, created_at DESC", (sid, sid)),
         })

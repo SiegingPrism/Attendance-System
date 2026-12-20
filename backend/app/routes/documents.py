@@ -71,6 +71,79 @@ def _owner_record(conn, institution_id: str, owner_type: str, owner_id: str) -> 
     )
 
 
+def _validate_file_magic(mime_type: str, data: bytes) -> None:
+    """Confirm actual file header bytes match the declared MIME type."""
+    if mime_type == "application/pdf":
+        if not data.startswith(b"%PDF-"):
+            raise HTTPException(400, "File content does not match declared PDF type.")
+    elif mime_type == "image/jpeg":
+        if not data.startswith(b"\xff\xd8\xff"):
+            raise HTTPException(400, "File content does not match declared JPEG type.")
+    elif mime_type == "image/png":
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(400, "File content does not match declared PNG type.")
+    elif mime_type == "image/webp":
+        if not (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+            raise HTTPException(400, "File content does not match declared WebP type.")
+
+
+def _validate_linked_entity(conn, institution_id: str, owner_type: str, owner_id: str, entity_type: str | None, entity_id: str | None) -> None:
+    et = (entity_type or "").strip().upper()
+    eid = (entity_id or "").strip()
+    if not et and not eid:
+        return
+    if et == "LEAVE":
+        if not eid:
+            raise HTTPException(400, "linked_entity_id is required when linking to LEAVE.")
+        table = "leave_applications" if owner_type == "STUDENT" else "faculty_leave_requests"
+        owner_col = "student_id" if owner_type == "STUDENT" else "faculty_id"
+        rec = conn.execute(
+            f"SELECT 1 FROM {table} WHERE id = ? AND {owner_col} = ? AND institution_id = ?",
+            (eid, owner_id, institution_id),
+        ).fetchone()
+        if not rec:
+            raise HTTPException(404, "Linked leave request not found for this owner.")
+    elif et == "CONDONATION":
+        if not eid or owner_type != "STUDENT":
+            raise HTTPException(400, "CONDONATION documents must link to a valid student condonation request.")
+        rec = conn.execute(
+            "SELECT 1 FROM condonation_requests WHERE id = ? AND student_id = ? AND institution_id = ?",
+            (eid, owner_id, institution_id),
+        ).fetchone()
+        if not rec:
+            raise HTTPException(404, "Linked condonation request not found for this student.")
+    else:
+        raise HTTPException(400, f"Unsupported linked_entity_type '{et}'.")
+
+
+def _faculty_has_student_scope(conn, actor: Actor, student_id: str) -> bool:
+    if not actor.faculty:
+        return False
+    fid = actor.faculty["id"]
+    # Teaches a class the student is enrolled in
+    teaches = conn.execute(
+        """SELECT 1 FROM enrollments e
+           JOIN classes c ON c.id = e.class_id
+           WHERE e.student_id = ? AND c.faculty_id = ? AND c.institution_id = ?""",
+        (student_id, fid, actor.institution_id),
+    ).fetchone()
+    if teaches:
+        return True
+    # Active Class Teacher / Coordinator for student's cohort
+    stu = row(conn.execute("SELECT semester, division, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+    if stu:
+        assigned = conn.execute(
+            """SELECT 1 FROM cohort_assignments
+               WHERE institution_id = ? AND faculty_id = ? AND ended_at IS NULL
+                 AND semester = ? AND UPPER(division) = UPPER(?)
+                 AND (department_id IS NULL OR department_id = ?)""",
+            (actor.institution_id, fid, stu["semester"], stu["division"], stu.get("department_id")),
+        ).fetchone()
+        if assigned:
+            return True
+    return False
+
+
 def _can_access_document(conn, actor: Actor, doc: dict, *, for_write: bool = False) -> bool:
     if doc["institution_id"] != actor.institution_id:
         return False
@@ -82,15 +155,26 @@ def _can_access_document(conn, actor: Actor, doc: dict, *, for_write: bool = Fal
     if actor.role == "SUPER_ADMIN":
         return True
     if actor.role == "ADMIN":
+        needed_perm = "documents.manage" if for_write else "documents.view"
+        if needed_perm not in actor.permissions and "documents.manage" not in actor.permissions:
+            return False
         owner = _owner_record(conn, actor.institution_id, doc["owner_type"], doc["owner_id"])
         if actor.department_id:
             return bool(owner and owner.get("department_id") == actor.department_id)
         return True
-    # Faculty can read (never delete/modify) supporting documents for LEAVE/CONDONATION only
-    if not for_write and actor.role == "FACULTY" and doc.get("linked_entity_type") in ("LEAVE", "CONDONATION"):
-        if doc["is_sensitive"] and doc["category"] == "IDENTITY":
-            return False
-        return True
+    # Faculty can read ONLY non-identity supporting documents linked to a valid
+    # LEAVE or CONDONATION request for a student within their assigned classes or cohort.
+    if not for_write and actor.role == "FACULTY" and doc["owner_type"] == "STUDENT":
+        et = (doc.get("linked_entity_type") or "").upper()
+        eid = doc.get("linked_entity_id") or ""
+        if et in ("LEAVE", "CONDONATION") and eid and doc.get("category") != "IDENTITY":
+            table = "leave_applications" if et == "LEAVE" else "condonation_requests"
+            exists = conn.execute(
+                f"SELECT 1 FROM {table} WHERE id = ? AND student_id = ? AND institution_id = ?",
+                (eid, doc["owner_id"], actor.institution_id),
+            ).fetchone()
+            if exists and _faculty_has_student_scope(conn, actor, doc["owner_id"]):
+                return True
     return False
 
 
@@ -264,13 +348,17 @@ async def upload_document(
     data = await file.read()
     if not data:
         raise HTTPException(400, "Uploaded file is empty.")
+    _validate_file_magic(mime_type, data)
 
     with transaction() as conn:
         owner = _owner_record(conn, actor.institution_id, owner_type, owner_id)
         if not owner:
             raise HTTPException(404, f"{owner_type.title()} not found in this institution.")
-        if actor.role == "ADMIN" and actor.department_id and owner.get("department_id") != actor.department_id:
-            raise HTTPException(403, "Owner is outside your department.")
+        if actor.role == "ADMIN":
+            require_permission(actor, "documents.manage")
+            if actor.department_id and owner.get("department_id") != actor.department_id:
+                raise HTTPException(403, "Owner is outside your department.")
+        _validate_linked_entity(conn, actor.institution_id, owner_type, owner_id, linked_entity_type, linked_entity_id)
 
         req = None
         is_sensitive = category in ("IDENTITY", "MEDICAL")
@@ -361,6 +449,15 @@ def download_document(doc_id: str, actor: Actor = Depends(current_actor)):
             raise HTTPException(404, "Document not found.")
         if not _can_access_document(conn, actor, doc):
             raise HTTPException(403, "You do not have permission to access this document.")
+        is_owner = (
+            (actor.role == "STUDENT" and doc["owner_type"] == "STUDENT" and actor.student and actor.student["id"] == doc["owner_id"])
+            or (actor.role == "FACULTY" and doc["owner_type"] == "FACULTY" and actor.faculty and actor.faculty["id"] == doc["owner_id"])
+        )
+        today = datetime.now().date().isoformat()
+        if doc.get("retention_until") and doc["retention_until"] < today:
+            raise HTTPException(410, "Document retention period has expired and access is blocked.")
+        if doc.get("is_sensitive") and not doc.get("consent_given") and not is_owner:
+            raise HTTPException(403, "Consent for this sensitive document has been withdrawn.")
         try:
             content = get_private_bytes(doc["storage_backend"], doc["storage_key"])
         except FileNotFoundError as exc:
@@ -377,6 +474,7 @@ def download_document(doc_id: str, actor: Actor = Depends(current_actor)):
 @router.put("/{doc_id}/review")
 def review_document(doc_id: str, body: DocumentReviewIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "documents.manage")
     with transaction() as conn:
         doc = row(
             conn.execute(
@@ -438,12 +536,49 @@ def delete_document(doc_id: str, actor: Actor = Depends(current_actor)):
             raise HTTPException(404, "Document not found.")
         if not _can_access_document(conn, actor, doc, for_write=True):
             raise HTTPException(403, "You do not have permission to delete this document.")
-        delete_private_bytes(doc["storage_backend"], doc["storage_key"])
+        try:
+            delete_private_bytes(doc["storage_backend"], doc["storage_key"])
+        except RuntimeError as exc:
+            raise HTTPException(502, f"Unable to confirm file deletion from private storage: {exc}") from exc
         ts = now_iso()
         conn.execute("UPDATE documents SET deleted_at = ?, updated_at = ? WHERE id = ?", (ts, ts, doc_id))
         _log_doc_access(conn, actor, doc_id, "DELETE", reason="File bytes purged and record soft-deleted")
         log_audit(conn, actor, "DOCUMENT_DELETED", reason=f"{doc['title']} ({doc_id})")
     return {"ok": True}
+
+
+def purge_expired_retention_documents() -> int:
+    """Purge private storage bytes for documents whose retention_until date has passed."""
+    today = datetime.now().date().isoformat()
+    purged = 0
+    with transaction() as conn:
+        expired = all_rows(
+            conn,
+            "SELECT * FROM documents WHERE deleted_at IS NULL AND retention_until IS NOT NULL AND retention_until < ?",
+            (today,),
+        )
+        ts = now_iso()
+        for doc in expired:
+            try:
+                delete_private_bytes(doc["storage_backend"], doc["storage_key"])
+            except RuntimeError:
+                continue  # Leave record active so next cleanup run retries
+            conn.execute("UPDATE documents SET deleted_at = ?, updated_at = ? WHERE id = ?", (ts, ts, doc["id"]))
+            conn.execute(
+                """INSERT INTO document_access_logs
+                   (id, institution_id, document_id, actor_id, actor_role, action, reason, created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (new_id("dal"), doc["institution_id"], doc["id"], "system-retention", "SYSTEM", "DELETE", "Retention period expired; bytes purged", ts),
+            )
+            purged += 1
+    return purged
+
+
+@router.post("/purge-expired")
+def trigger_purge_expired(actor: Actor = Depends(current_actor)):
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "documents.manage")
+    return {"ok": True, "purged": purge_expired_retention_documents()}
 
 
 @router.get("/{doc_id}/audit")
@@ -477,6 +612,7 @@ def get_compliance_report(
     actor: Actor = Depends(current_actor),
 ):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "documents.view")
     today = datetime.now().date().isoformat()
     soon = (datetime.now().date() + timedelta(days=expiring_within_days)).isoformat()
     with transaction(write=False) as conn:
@@ -556,6 +692,7 @@ def send_document_reminders(
     actor: Actor = Depends(current_actor),
 ):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    require_permission(actor, "documents.manage")
     comp = get_compliance_report(owner_type=owner_type, expiring_within_days=expiring_within_days, actor=actor)
     ts = now_iso()
     queued = 0
