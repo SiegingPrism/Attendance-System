@@ -566,6 +566,21 @@ CREATE TABLE IF NOT EXISTS eligibility_decisions (
     department_name TEXT,
     UNIQUE (exam_id, student_id)
 );
+
+CREATE TABLE IF NOT EXISTS faculty_leave_requests (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+    leave_type TEXT NOT NULL CHECK (leave_type IN ('CASUAL','MEDICAL','ACADEMIC','EMERGENCY','OTHER')),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED')),
+    admin_comment TEXT,
+    reviewed_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 

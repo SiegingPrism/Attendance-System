@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings, validate_environment
 from .db import init_schema, transaction, use_postgres
-from .routes import academic, assignments, attendance, auth, batches, exams, management, onboarding, policies, roles, state, super_admin, syllabus
+from .routes import academic, assignments, attendance, auth, batches, exams, faculty_leave, management, onboarding, policies, roles, state, super_admin, syllabus
 from . import profile_details
 from .seed import is_empty, seed_database
 from .services import flush_queued_alerts
@@ -111,7 +111,7 @@ def health():
     }
 
 
-for module in (auth, state, attendance, management, academic, super_admin, roles, onboarding, policies, assignments, syllabus, batches, exams, profile_details):
+for module in (auth, state, attendance, management, academic, super_admin, roles, onboarding, policies, assignments, syllabus, batches, exams, faculty_leave, profile_details):
     app.include_router(module.router)
 
 

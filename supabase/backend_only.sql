@@ -44,6 +44,7 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.batch_experiments,
   public.exams,
   public.condonation_requests,
-  public.eligibility_decisions
+  public.eligibility_decisions,
+  public.faculty_leave_requests
 FROM PUBLIC, anon, authenticated;
 COMMIT;

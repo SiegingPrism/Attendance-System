@@ -1,0 +1,66 @@
+"""Phase 9.6 tests: Faculty Leave Management & Automatic Substitute Suggestions."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def test_phase9_6_faculty_leave_and_substitute_suggestions(server):
+    sa = TestClient(app)
+    assert sa.post(
+        "/api/auth/login",
+        json={"identifier": "superadmin@attendpulse.io", "password": "superadmin2026", "role": "ADMIN"},
+    ).status_code == 200
+
+    assert sa.post(
+        "/api/super-admin/institutions",
+        json={"name": "Leave College", "code": "LVCOL", "institution_type": "COLLEGE", "admin_name": "LV Admin", "admin_email": "admin@lvcol.edu", "admin_password": "password-lv-1"},
+    ).status_code == 200
+    assert sa.post(
+        "/api/super-admin/institutions",
+        json={"name": "Other College", "code": "OTCOL", "institution_type": "COLLEGE", "admin_name": "OT Admin", "admin_email": "admin@otcol.edu", "admin_password": "password-ot-1"},
+    ).status_code == 200
+
+    ad = TestClient(app)
+    assert ad.post("/api/auth/login", json={"identifier": "admin@lvcol.edu", "password": "password-lv-1", "role": "ADMIN", "institution_code": "LVCOL"}).status_code == 200
+    ot = TestClient(app)
+    assert ot.post("/api/auth/login", json={"identifier": "admin@otcol.edu", "password": "password-ot-1", "role": "ADMIN", "institution_code": "OTCOL"}).status_code == 200
+
+    dept = ad.get("/api/state").json()["departments"][0]["id"]
+    sub = ad.post("/api/subjects", json={"name": "OS", "code": "OS301", "credits": 4, "department_id": dept, "semester": 3}).json()
+
+    f1_res = ad.post("/api/faculty", json={"name": "Prof Absent", "email": "f1@lvcol.edu", "employee_id": "F-01", "department_id": dept, "designation": "Professor"}).json()
+    f1, f1_pw = f1_res["faculty"], f1_res["temp_password"]
+    f2 = ad.post("/api/faculty", json={"name": "Prof Busy", "email": "f2@lvcol.edu", "employee_id": "F-02", "department_id": dept, "designation": "Professor"}).json()["faculty"]
+    f3 = ad.post("/api/faculty", json={"name": "Prof Free", "email": "f3@lvcol.edu", "employee_id": "F-03", "department_id": dept, "designation": "Professor"}).json()["faculty"]
+
+    # f1 & f2 both teach Monday 10:00 (conflict); f3 is free!
+    c1 = ad.post("/api/classes", json={"subject_id": sub["id"], "faculty_id": f1["id"], "semester": 3, "division": "A", "room": "101", "schedule_time": "10:00", "day_of_week": "Monday"}).json()
+    ad.post("/api/classes", json={"subject_id": sub["id"], "faculty_id": f2["id"], "semester": 3, "division": "B", "room": "102", "schedule_time": "10:00", "day_of_week": "Monday"})
+
+    # 2026-12-21 is a Monday
+    sugs = ad.get("/api/faculty-leave/suggest-substitutes", params={"class_id": c1["id"], "date": "2026-12-21"}).json()["suggestions"]
+    sug_ids = [s["faculty_id"] for s in sugs]
+    assert f3["id"] in sug_ids
+    assert f2["id"] not in sug_ids  # Excluded due to timetable conflict!
+    assert f1["id"] not in sug_ids
+
+    # Faculty submits leave for Monday 2026-12-21
+    fc1 = TestClient(app)
+    assert fc1.post("/api/auth/login", json={"identifier": "f1@lvcol.edu", "password": f1_pw, "role": "FACULTY", "institution_code": "LVCOL"}).status_code == 200
+    fc1.post("/api/auth/change-password", json={"current_password": f1_pw, "new_password": "new-fac-password-1"})
+    lv = fc1.post("/api/faculty-leave", json={"leave_type": "MEDICAL", "start_date": "2026-12-21", "end_date": "2026-12-21", "reason": "Fever"}).json()
+
+    # Admin approves -> impacted classes returned with f3 suggested
+    rev = ad.put(f"/api/faculty-leave/{lv['id']}/review", json={"action": "APPROVE", "comment": "Get well soon"})
+    assert rev.status_code == 200, rev.text
+    assert len(rev.json()["impacted_classes"]) == 1
+    assert rev.json()["impacted_classes"][0]["suggestions"][0]["faculty_id"] == f3["id"]
+
+    # Double-review rejected
+    assert ad.put(f"/api/faculty-leave/{lv['id']}/review", json={"action": "REJECT"}).status_code == 409
+
+    # Cross-institution isolation
+    assert ot.get("/api/faculty-leave").json()["requests"] == []
+    assert ot.put(f"/api/faculty-leave/{lv['id']}/review", json={"action": "REJECT"}).status_code == 404

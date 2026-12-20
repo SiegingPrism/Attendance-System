@@ -31,6 +31,7 @@ import { RolesPermissionsTab } from './RolesPermissionsTab';
 import { OnboardingWizardTab } from './OnboardingWizardTab';
 import { AttendancePolicyCard } from './AttendancePolicyCard';
 import { CohortAssignmentsCard } from './CohortAssignmentsCard';
+import { FacultyLeaveTab } from './FacultyLeaveTab';
 import { SyllabusTab } from './SyllabusTab';
 import { BatchesTab } from './BatchesTab';
 import { ExamEligibilityTab } from './ExamEligibilityTab';
@@ -1194,6 +1195,7 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <CohortAssignmentsCard />
+            <FacultyLeaveTab />
           </div>
         )}
 

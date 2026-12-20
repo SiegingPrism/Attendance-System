@@ -615,3 +615,18 @@ ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS semester INTEGER;
 ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS division TEXT;
 ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS department_name TEXT;
 ALTER TABLE eligibility_decisions DROP CONSTRAINT IF EXISTS eligibility_decisions_student_id_fkey;
+
+CREATE TABLE IF NOT EXISTS faculty_leave_requests (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    faculty_id TEXT NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+    leave_type TEXT NOT NULL CHECK (leave_type IN ('CASUAL', 'MEDICAL', 'ACADEMIC', 'EMERGENCY', 'OTHER')),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+    admin_comment TEXT,
+    reviewed_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
