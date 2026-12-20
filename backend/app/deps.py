@@ -180,6 +180,13 @@ def require_college_mode(actor: Actor, feature: str = "This feature") -> None:
         raise HTTPException(403, f"{feature} is only available in College mode.")
 
 
+def require_school_mode(actor: Actor, feature: str = "This feature") -> None:
+    """Reject School-only operations when the active institution is in COLLEGE mode."""
+    inst_type = (actor.institution or {}).get("institution_type")
+    if inst_type != "SCHOOL":
+        raise HTTPException(403, f"{feature} is only available in School mode.")
+
+
 def require_class_access(
     conn: sqlite3.Connection,
     actor: Actor,

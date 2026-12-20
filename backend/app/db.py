@@ -781,6 +781,41 @@ CREATE TABLE IF NOT EXISTS monthly_report_deliveries (
     updated_at TEXT NOT NULL,
     UNIQUE (batch_id, student_id)
 );
+
+CREATE TABLE IF NOT EXISTS school_diary_entries (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    semester INTEGER NOT NULL,
+    division TEXT NOT NULL,
+    subject_id TEXT,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    due_date TEXT,
+    entry_type TEXT NOT NULL DEFAULT 'HOMEWORK' CHECK (entry_type IN ('HOMEWORK','NOTICE','REMARK')),
+    created_by TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS college_od_requests (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'EVENT' CHECK (category IN ('EVENT','HACKATHON','INTERNSHIP','SPORTS','CONFERENCE','OTHER')),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'SUBMITTED' CHECK (status IN ('SUBMITTED','FACULTY_APPROVED','HOD_APPROVED','APPROVED','REJECTED')),
+    faculty_reviewer_id TEXT,
+    faculty_reviewed_at TEXT,
+    hod_reviewer_id TEXT,
+    hod_reviewed_at TEXT,
+    admin_reviewer_id TEXT,
+    admin_reviewed_at TEXT,
+    last_comment TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 

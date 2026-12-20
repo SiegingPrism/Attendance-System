@@ -26,6 +26,9 @@ import { estimateUpcomingLectures, filterRecordsByTerm } from '../../utils/atten
 import { exportStudentTimetableICS } from '../../utils/exportUtils';
 import { getTerminology } from '../../utils/terminology';
 import { getInstitutionFeatures } from '../../utils/institutionFeatures';
+import { SchoolDiaryPanel } from '../school/SchoolDiaryPanel';
+import { ODApprovalPanel } from '../college/ODApprovalPanel';
+import { CreditsSummaryCard } from '../college/CreditsSummaryCard';
 
 export const StudentDashboard: React.FC = () => {
   const {
@@ -1105,6 +1108,13 @@ export const StudentDashboard: React.FC = () => {
       </div>
 
       {features.showComponentEligibility && <StudentEligibilityCard />}
+      {features.isCollege && (
+        <>
+          <CreditsSummaryCard />
+          <ODApprovalPanel mode="STUDENT" />
+        </>
+      )}
+      {features.isSchool && <SchoolDiaryPanel />}
       <StudentResultsCard studentId={currentStudent.id} />
       <DocumentsPanel ownerType="STUDENT" ownerId={currentStudent.id} heading={features.isSchool ? 'My School & Medical Documents' : 'My Admission & Supporting Documents'} />
       {features.showBatchesAndLabs && <StudentBatchesCard />}

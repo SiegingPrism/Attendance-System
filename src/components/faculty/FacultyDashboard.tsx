@@ -29,6 +29,9 @@ import { CollegeClass } from '../../types';
 import { StartSessionOptions } from '../../context/AttendanceContext';
 import { getTerminology } from '../../utils/terminology';
 import { getInstitutionFeatures } from '../../utils/institutionFeatures';
+import { HomeroomRegisterCard } from '../school/HomeroomRegisterCard';
+import { SchoolDiaryPanel } from '../school/SchoolDiaryPanel';
+import { ODApprovalPanel } from '../college/ODApprovalPanel';
 
 export const FacultyDashboard: React.FC = () => {
   const {
@@ -316,6 +319,13 @@ export const FacultyDashboard: React.FC = () => {
 
       <FacultyCohortOversightCard />
       <FacultyLeaveCard />
+      {features.isSchool && (
+        <>
+          <HomeroomRegisterCard />
+          <SchoolDiaryPanel canPost />
+        </>
+      )}
+      {features.isCollege && <ODApprovalPanel mode="FACULTY" />}
       <DocumentsPanel ownerType="FACULTY" ownerId={currentFaculty.id} heading="My Employment & Leave Documents" />
 
       {/* ══════════════════════════════════════════════

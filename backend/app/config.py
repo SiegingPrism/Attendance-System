@@ -56,6 +56,7 @@ class Settings:
     session_cookie: str = "ap_session"
     session_hours: int = int(os.environ.get("SESSION_HOURS", "12"))
     cookie_secure: bool = os.environ.get("COOKIE_SECURE", "0") == "1"
+    require_institution_code: bool = os.environ.get("REQUIRE_INSTITUTION_CODE", "0") == "1"
     max_login_failures: int = 5
     lockout_seconds: int = 300
 

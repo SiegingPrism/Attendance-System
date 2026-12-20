@@ -40,6 +40,8 @@ import { BatchesTab } from './BatchesTab';
 import { ExamEligibilityTab } from './ExamEligibilityTab';
 import { getTerminology } from '../../utils/terminology';
 import { getInstitutionFeatures } from '../../utils/institutionFeatures';
+import { ODApprovalPanel } from '../college/ODApprovalPanel';
+import { SchoolDiaryPanel } from '../school/SchoolDiaryPanel';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -1460,9 +1462,19 @@ export const AdminDashboard: React.FC = () => {
 
         {activeTab === 'BATCHES' && features.showBatchesAndLabs && <BatchesTab />}
 
-        {activeTab === 'SYLLABUS' && <SyllabusTab />}
+        {activeTab === 'SYLLABUS' && (
+          <>
+            <SyllabusTab />
+            {features.isSchool && <SchoolDiaryPanel canPost />}
+          </>
+        )}
 
-        {activeTab === 'EXAMS' && features.showComponentEligibility && <ExamEligibilityTab />}
+        {activeTab === 'EXAMS' && features.showComponentEligibility && (
+          <>
+            <ExamEligibilityTab />
+            <ODApprovalPanel mode="ADMIN" />
+          </>
+        )}
 
         {activeTab === 'RESULTS' && <ResultsTab />}
 

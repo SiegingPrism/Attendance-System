@@ -38,19 +38,36 @@ def _resolve_user_id(conn, identifier: str, institution_id: str | None = None) -
     ident = identifier.strip()
     inst_clause = " AND institution_id = ?" if institution_id else ""
     inst_params = (institution_id,) if institution_id else ()
-    r = conn.execute(f"SELECT id FROM users WHERE email = ? COLLATE NOCASE{inst_clause}", (ident, *inst_params)).fetchone()
-    if r:
-        return r[0]
-    r = conn.execute(f"SELECT user_id FROM faculty WHERE employee_id = ? COLLATE NOCASE{inst_clause}", (ident, *inst_params)).fetchone()
-    if r:
-        return r[0]
-    r = conn.execute(f"SELECT user_id FROM students WHERE enrollment_number = ? COLLATE NOCASE{inst_clause}", (ident, *inst_params)).fetchone()
-    if r:
-        return r[0]
+
+    def _pick_unique(rows_found: list) -> str | None:
+        ids = {r[0] for r in rows_found}
+        if len(ids) == 1:
+            return next(iter(ids))
+        if len(ids) > 1:
+            raise HTTPException(
+                400,
+                "Multiple accounts match this ID across institutions. Please enter your Institution Code to sign in.",
+            )
+        return None
+
+    res = _pick_unique(conn.execute(f"SELECT id FROM users WHERE email = ? COLLATE NOCASE{inst_clause}", (ident, *inst_params)).fetchall())
+    if res:
+        return res
+    res = _pick_unique(conn.execute(f"SELECT user_id FROM faculty WHERE employee_id = ? COLLATE NOCASE{inst_clause}", (ident, *inst_params)).fetchall())
+    if res:
+        return res
+    res = _pick_unique(conn.execute(f"SELECT user_id FROM students WHERE enrollment_number = ? COLLATE NOCASE{inst_clause}", (ident, *inst_params)).fetchall())
+    if res:
+        return res
     # Roll numbers repeat across divisions, so only accept one that is unique.
     found = conn.execute(f"SELECT user_id FROM students WHERE roll_number = ?{inst_clause}", (ident, *inst_params)).fetchall()
     if len(found) == 1:
         return found[0][0]
+    if len({r[0] for r in found}) > 1 and not institution_id:
+        raise HTTPException(
+            400,
+            "Multiple accounts match this roll number. Please enter your Institution Code to sign in.",
+        )
     return None
 
 
@@ -101,6 +118,8 @@ def login(body: LoginIn, request: Request, response: Response):
                 record_login_failure(key)
                 raise HTTPException(401, "Invalid institution code or credentials.")
             inst_id = inst_row["id"]
+        elif settings.require_institution_code:
+            raise HTTPException(400, "Institution Code is required to sign in.")
         user_id = _resolve_user_id(conn, body.identifier, inst_id)
         stored = conn.execute("SELECT password_hash, role, totp_secret, totp_enabled FROM users WHERE id = ?", (user_id,)).fetchone() if user_id else None
         if (settings.production and body.password in DEMO_PASSWORDS) or not stored or not verify_password(body.password, stored["password_hash"]):
