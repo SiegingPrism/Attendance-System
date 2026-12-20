@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import {
   QrCode, RotateCcw, Radio,
-  Bell, HelpCircle, Calculator, X, Plus, Clock, CheckCircle2, Users, Check, LogOut, KeyRound,
+  Bell, HelpCircle, Calculator, X, Plus, Clock, CheckCircle2, Users, Check, LogOut, KeyRound, Menu, Building2,
 } from 'lucide-react';
 import { ChangePasswordModal } from '../common/ChangePasswordModal';
 import { CorrectionRequestModal } from '../student/CorrectionRequestModal';
@@ -45,6 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
   const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState('');
@@ -268,6 +269,19 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
                 >
                   <LogOut size={13} color="#dc2626" />
                   <span>Log Out</span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-icon-btn"
+                  onClick={() => {
+                    closeDropdown();
+                    setIsMenuOpen(true);
+                  }}
+                  title="Open menu"
+                  aria-label="Open menu"
+                  aria-expanded={isMenuOpen}
+                >
+                  <Menu size={18} />
                 </button>
               </div>
             )}
@@ -709,6 +723,213 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Slide-out Burger Menu Drawer */}
+      {isMenuOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1200,
+            display: 'flex',
+            justifyContent: 'flex-end',
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <div
+            onClick={() => setIsMenuOpen(false)}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.45)',
+              backdropFilter: 'blur(2px)',
+            }}
+          />
+          <aside
+            style={{
+              position: 'relative',
+              width: 'min(320px, 88vw)',
+              height: '100%',
+              background: '#ffffff',
+              boxShadow: '-12px 0 36px rgba(15, 23, 42, 0.18)',
+              display: 'flex',
+              flexDirection: 'column',
+              padding: '1.25rem',
+              gap: '1rem',
+              overflowY: 'auto',
+            }}
+          >
+            {/* Header */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '0.85rem', borderBottom: '1px solid var(--gray-200)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: currentInstitution?.logo_url ? '#fff' : 'var(--blue-600)',
+                    border: currentInstitution?.logo_url ? '1px solid var(--gray-200)' : 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    flexShrink: 0,
+                    color: '#fff',
+                  }}
+                >
+                  {currentInstitution?.logo_url ? (
+                    <img src={currentInstitution.logo_url} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 2 }} />
+                  ) : (
+                    <QrCode size={18} />
+                  )}
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--gray-900)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {currentInstitution?.name || 'AttendPulse'}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
+                    {currentInstitution?.institution_type === 'SCHOOL' ? 'School Portal' : 'College Portal'} · {currentRole}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setIsMenuOpen(false)}
+                aria-label="Close menu"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Signed-in User */}
+            {currentUser && (
+              <div style={{ padding: '0.75rem', borderRadius: 'var(--r-md)', background: 'var(--gray-50)', border: '1px solid var(--gray-200)' }}>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--gray-900)' }}>{currentUser.name}</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)', marginTop: 2 }}>{currentUser.email}</div>
+              </div>
+            )}
+
+            {/* Workspace Switcher */}
+            {memberships.length > 1 && currentInstitution && (
+              <div style={{ display: 'grid', gap: '0.4rem' }}>
+                <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Switch Institution
+                </div>
+                <select
+                  aria-label="Switch institution workspace"
+                  value={currentInstitution.id}
+                  onChange={(e) => {
+                    void switchInstitution(e.target.value);
+                    setIsMenuOpen(false);
+                  }}
+                  className="form-select form-select-sm"
+                >
+                  {memberships.map((m) => (
+                    <option key={m.institution_id} value={m.institution_id}>
+                      {m.institution_name} ({m.custom_role_name || m.role}){m.is_default ? ' ★' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Menu Items */}
+            <div style={{ display: 'grid', gap: '0.35rem' }}>
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.2rem' }}>
+                Quick Actions
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setActiveDropdown('ANNOUNCEMENTS');
+                }}
+              >
+                <Bell size={15} /> Announcements
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setActiveDropdown('REQUESTS');
+                }}
+              >
+                <HelpCircle size={15} /> Requests
+                {pendingRequestsCount > 0 && (
+                  <span style={{ marginLeft: 'auto', fontSize: '0.7rem', fontWeight: 700, padding: '0.05rem 0.45rem', borderRadius: 999, background: 'var(--red-500)', color: '#fff' }}>
+                    {pendingRequestsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setActiveDropdown('CALCULATOR');
+                }}
+              >
+                <Calculator size={15} /> Attendance Calculator
+              </button>
+              {isAuthenticated && currentRole !== 'SUPER_ADMIN' && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    setJoinError('');
+                    setJoinSuccess('');
+                    setInviteCodeInput('');
+                    setIsJoinModalOpen(true);
+                  }}
+                >
+                  <Building2 size={15} /> Join Institution
+                </button>
+              )}
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    setIsPasswordModalOpen(true);
+                  }}
+                >
+                  <KeyRound size={15} /> Change Password
+                </button>
+              )}
+            </div>
+
+            {/* Footer Logout */}
+            {isAuthenticated && (
+              <div style={{ marginTop: 'auto', paddingTop: '0.85rem', borderTop: '1px solid var(--gray-200)' }}>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  style={{ width: '100%', justifyContent: 'center', gap: '0.5rem' }}
+                  onClick={async () => {
+                    setIsMenuOpen(false);
+                    await logout();
+                    if (onNavigate) onNavigate('LOGIN');
+                  }}
+                >
+                  <LogOut size={15} /> Sign Out
+                </button>
+              </div>
+            )}
+          </aside>
         </div>
       )}
 
