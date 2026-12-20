@@ -153,3 +153,51 @@ def assign_institution_admin(institution_id: str, body: AssignAdminIn, actor: Ac
         log_audit(conn, actor, "INSTITUTION_ADMIN_ASSIGNED", reason=f"{body.name.strip()} ({email})", institution_id=institution_id)
         ensure_user_memberships(conn)
     return {"id": uid, "name": body.name.strip(), "email": email, "institution_id": institution_id}
+
+
+@router.get("/readiness")
+def production_readiness(actor: Actor = Depends(current_actor)):
+    """Phase 10 diagnostic endpoint reporting deployment readiness without exposing secrets."""
+    import os
+    from ..config import settings
+    from ..db import use_postgres
+
+    require_roles(actor, "SUPER_ADMIN")
+    db_ok = True
+    try:
+        with transaction(write=False) as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception:  # noqa: BLE001
+        db_ok = False
+
+    has_supabase_storage = bool(
+        (os.getenv("SUPABASE_URL") or "").strip()
+        and (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    )
+    smtp_ok = bool(settings.smtp_host)
+    webhook_ok = bool(settings.alert_webhook_url)
+    sentry_ok = bool(settings.sentry_dsn)
+    is_pg = use_postgres()
+
+    warnings: list[str] = []
+    if not is_pg:
+        warnings.append("Using SQLite instead of PostgreSQL.")
+    if not has_supabase_storage:
+        warnings.append("SUPABASE_SERVICE_ROLE_KEY not configured; using PRIVATE_LOCAL storage.")
+    if not (smtp_ok or webhook_ok):
+        warnings.append("Neither SMTP_HOST nor ALERT_WEBHOOK_URL is configured.")
+    if not sentry_ok:
+        warnings.append("SENTRY_DSN is not configured.")
+
+    return {
+        "production_mode": bool(settings.production),
+        "database": {"engine": "postgres" if is_pg else "sqlite", "connected": db_ok},
+        "private_storage": {
+            "backend": "SUPABASE_PRIVATE" if has_supabase_storage else "PRIVATE_LOCAL",
+            "production_ready": has_supabase_storage,
+        },
+        "notifications": {"smtp_configured": smtp_ok, "webhook_configured": webhook_ok},
+        "monitoring": {"sentry_configured": sentry_ok},
+        "warnings": warnings,
+        "ready": db_ok and is_pg and has_supabase_storage and (smtp_ok or webhook_ok),
+    }
