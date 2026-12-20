@@ -129,6 +129,47 @@ def _exam_pub_status(conn, exam_id: str, institution_id: str) -> str:
     return st["status"] if st else "DRAFT"
 
 
+def _reset_approval_to_draft(conn, actor: Actor, exam_id: str) -> None:
+    cur = _exam_pub_status(conn, exam_id, actor.institution_id)
+    if cur == "APPROVED":
+        conn.execute(
+            """UPDATE exam_results_status
+               SET status = 'DRAFT', approved_by = NULL, approved_at = NULL, updated_at = ?
+               WHERE exam_id = ? AND institution_id = ?""",
+            (now_iso(), exam_id, actor.institution_id),
+        )
+        log_audit(conn, actor, "EXAM_APPROVAL_RESET", reason=f"Marks edited after approval for exam {exam_id}; fresh approval required.")
+
+
+def _faculty_teaches_subject(conn, actor: Actor, subject_id: str) -> bool:
+    if not actor.faculty:
+        return False
+    found = conn.execute(
+        "SELECT 1 FROM classes WHERE institution_id = ? AND faculty_id = ? AND subject_id = ?",
+        (actor.institution_id, actor.faculty["id"], subject_id),
+    ).fetchone()
+    return bool(found)
+
+
+def _faculty_has_student_in_subject(conn, actor: Actor, subject_id: str, student_id: str) -> bool:
+    if not actor.faculty:
+        return False
+    found = conn.execute(
+        """SELECT 1 FROM classes c
+           JOIN enrollments e ON e.class_id = c.id
+           WHERE c.institution_id = ? AND c.faculty_id = ? AND c.subject_id = ? AND e.student_id = ?""",
+        (actor.institution_id, actor.faculty["id"], subject_id, student_id),
+    ).fetchone()
+    return bool(found)
+
+
+def _require_results_writer(actor: Actor) -> None:
+    require_roles(actor, "ADMIN", "FACULTY", "SUPER_ADMIN")
+    if actor.role == "ADMIN":
+        if "classes.manage" not in actor.permissions and "settings.manage" not in actor.permissions:
+            raise HTTPException(403, "You do not have permission to modify examination results.")
+
+
 # ── Grading Scales ───────────────────────────────────────────────────────────
 
 
@@ -189,16 +230,20 @@ def list_assessments(exam_id: str | None = Query(default=None), actor: Actor = D
 
 @router.post("/assessments")
 def create_assessment(body: AssessmentIn, actor: Actor = Depends(current_actor)):
-    require_roles(actor, "ADMIN", "FACULTY", "SUPER_ADMIN")
+    _require_results_writer(actor)
     if body.internal_max + body.external_max + body.practical_max <= 0:
         raise HTTPException(400, "Total maximum marks must be greater than zero.")
     with transaction() as conn:
         ex = row(conn.execute("SELECT id, term_id FROM exams WHERE id = ? AND institution_id = ?", (body.exam_id, actor.institution_id)).fetchone())
         if not ex:
             raise HTTPException(404, "Exam not found in this institution.")
-        sub = row(conn.execute("SELECT id FROM subjects WHERE id = ? AND institution_id = ?", (body.subject_id, actor.institution_id)).fetchone())
+        sub = row(conn.execute("SELECT id, department_id FROM subjects WHERE id = ? AND institution_id = ?", (body.subject_id, actor.institution_id)).fetchone())
         if not sub:
             raise HTTPException(404, "Subject not found in this institution.")
+        if actor.role == "FACULTY" and not _faculty_teaches_subject(conn, actor, body.subject_id):
+            raise HTTPException(403, "Faculty can only create assessments for their assigned subjects.")
+        if actor.role == "ADMIN" and actor.department_id and sub.get("department_id") != actor.department_id:
+            raise HTTPException(403, "Subject is outside your department.")
         dup = conn.execute(
             "SELECT 1 FROM exam_assessments WHERE institution_id = ? AND exam_id = ? AND subject_id = ?",
             (actor.institution_id, body.exam_id, body.subject_id),
@@ -269,27 +314,36 @@ def _upsert_mark(conn, actor: Actor, assess: dict, student_id: str, internal: fl
 
 @router.post("/marks")
 def enter_mark(body: MarkEntryIn, actor: Actor = Depends(current_actor)):
-    require_roles(actor, "ADMIN", "FACULTY", "SUPER_ADMIN")
+    _require_results_writer(actor)
     with transaction() as conn:
         assess = row(conn.execute("SELECT * FROM exam_assessments WHERE id = ? AND institution_id = ?", (body.assessment_id, actor.institution_id)).fetchone())
         if not assess:
             raise HTTPException(404, "Assessment not found.")
         if _exam_pub_status(conn, assess["exam_id"], actor.institution_id) == "PUBLISHED":
             raise HTTPException(409, "Cannot modify marks directly after results are published. Use revaluation.")
-        stu = row(conn.execute("SELECT id FROM students WHERE id = ? AND institution_id = ?", (body.student_id, actor.institution_id)).fetchone())
+        stu = row(conn.execute("SELECT id, department_id FROM students WHERE id = ? AND institution_id = ?", (body.student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found in this institution.")
+        if actor.role == "ADMIN" and actor.department_id and stu.get("department_id") != actor.department_id:
+            raise HTTPException(403, "Student is outside your department.")
+        if actor.role == "FACULTY":
+            if not _faculty_teaches_subject(conn, actor, assess["subject_id"]):
+                raise HTTPException(403, "Faculty cannot enter marks for another professor's subject.")
+            if not _faculty_has_student_in_subject(conn, actor, assess["subject_id"], body.student_id):
+                raise HTTPException(403, "Student is not enrolled in your class for this subject.")
         bands, _, _ = _active_scale(conn, actor.institution_id)
-        return _upsert_mark(
+        saved = _upsert_mark(
             conn, actor, assess, body.student_id,
             body.internal_marks, body.external_marks, body.practical_marks,
             body.is_absent, body.is_supplementary, bands,
         )
+        _reset_approval_to_draft(conn, actor, assess["exam_id"])
+        return saved
 
 
 @router.post("/marks/import")
 def import_marks_bulk(body: BulkMarksIn, actor: Actor = Depends(current_actor)):
-    require_roles(actor, "ADMIN", "FACULTY", "SUPER_ADMIN")
+    _require_results_writer(actor)
     if not body.rows:
         raise HTTPException(400, "No rows supplied for import.")
     with transaction() as conn:
@@ -298,19 +352,25 @@ def import_marks_bulk(body: BulkMarksIn, actor: Actor = Depends(current_actor)):
             raise HTTPException(404, "Assessment not found.")
         if _exam_pub_status(conn, assess["exam_id"], actor.institution_id) == "PUBLISHED":
             raise HTTPException(409, "Cannot import marks after results are published.")
-        stu_by_enr = {
-            r["enrollment_number"].upper(): r["id"]
-            for r in all_rows(conn, "SELECT id, enrollment_number FROM students WHERE institution_id = ?", (actor.institution_id,))
-        }
-        stu_by_id = {r["id"] for r in all_rows(conn, "SELECT id FROM students WHERE institution_id = ?", (actor.institution_id,))}
+        if actor.role == "FACULTY" and not _faculty_teaches_subject(conn, actor, assess["subject_id"]):
+            raise HTTPException(403, "Faculty cannot import marks for another professor's subject.")
+        stu_rows = all_rows(conn, "SELECT id, enrollment_number, department_id FROM students WHERE institution_id = ?", (actor.institution_id,))
+        stu_by_enr = {r["enrollment_number"].upper(): r["id"] for r in stu_rows}
+        stu_dept = {r["id"]: r.get("department_id") for r in stu_rows}
         errors: list[str] = []
         prepared: list[tuple[str, float, float, float, bool, bool]] = []
         for idx, r in enumerate(body.rows, start=1):
             sid = r.get("student_id")
             if not sid and r.get("enrollment_number"):
                 sid = stu_by_enr.get(str(r["enrollment_number"]).strip().upper())
-            if not sid or sid not in stu_by_id:
+            if not sid or sid not in stu_dept:
                 errors.append(f"Row {idx}: unknown student '{r.get('enrollment_number') or r.get('student_id')}'.")
+                continue
+            if actor.role == "ADMIN" and actor.department_id and stu_dept.get(sid) != actor.department_id:
+                errors.append(f"Row {idx}: student is outside your department.")
+                continue
+            if actor.role == "FACULTY" and not _faculty_has_student_in_subject(conn, actor, assess["subject_id"], sid):
+                errors.append(f"Row {idx}: student is not enrolled in your class for this subject.")
                 continue
             try:
                 internal = float(r.get("internal_marks", 0) or 0)
@@ -334,6 +394,7 @@ def import_marks_bulk(body: BulkMarksIn, actor: Actor = Depends(current_actor)):
         bands, _, _ = _active_scale(conn, actor.institution_id)
         for sid, internal, external, practical, is_abs, is_supp in prepared:
             _upsert_mark(conn, actor, assess, sid, internal, external, practical, is_abs, is_supp, bands)
+        _reset_approval_to_draft(conn, actor, assess["exam_id"])
         log_audit(conn, actor, "EXAM_MARKS_IMPORTED", reason=f"Imported {len(prepared)} marks for assessment {assess['id']}")
     return {"ok": True, "imported": len(prepared)}
 
@@ -350,6 +411,8 @@ def update_exam_result_status(exam_id: str, body: ResultStatusIn, actor: Actor =
         if not ex:
             raise HTTPException(404, "Exam not found.")
         cur_status = _exam_pub_status(conn, exam_id, actor.institution_id)
+        if cur_status == "PUBLISHED" and body.status != "PUBLISHED":
+            raise HTTPException(409, "Published results cannot revert to DRAFT or APPROVED.")
         if body.status == "PUBLISHED" and cur_status == "DRAFT":
             raise HTTPException(409, "Results must be APPROVED before publishing.")
         ts = now_iso()
@@ -431,10 +494,18 @@ def get_exam_results_analytics(exam_id: str, actor: Actor = Depends(current_acto
 def get_student_report_card(student_id: str, actor: Actor = Depends(current_actor)):
     if actor.role == "STUDENT" and (not actor.student or actor.student["id"] != student_id):
         raise HTTPException(403, "Students can only view their own results.")
+    if actor.role == "ADMIN":
+        require_permission(actor, "reports.view")
     with transaction(write=False) as conn:
-        stu = row(conn.execute("SELECT id, name, roll_number, enrollment_number, semester, division FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
+        stu = row(conn.execute("SELECT id, name, roll_number, enrollment_number, semester, division, department_id FROM students WHERE id = ? AND institution_id = ?", (student_id, actor.institution_id)).fetchone())
         if not stu:
             raise HTTPException(404, "Student not found.")
+        if actor.role == "ADMIN" and actor.department_id and stu.get("department_id") != actor.department_id:
+            raise HTTPException(403, "Student report card is outside your department.")
+        if actor.role == "FACULTY":
+            from .documents import _faculty_has_student_scope
+            if not _faculty_has_student_scope(conn, actor, student_id):
+                raise HTTPException(403, "Student is outside your assigned classes and cohorts.")
         sql = """SELECT m.*, sub.code AS subject_code, sub.name AS subject_name,
                         ea.credits, ea.exam_id, ea.term_id, e.name AS exam_name,
                         COALESCE(ers.status, 'DRAFT') AS result_status
@@ -518,12 +589,24 @@ def submit_revaluation(body: RevaluationIn, actor: Actor = Depends(current_actor
     with transaction() as conn:
         mark = row(
             conn.execute(
-                "SELECT * FROM exam_marks WHERE id = ? AND student_id = ? AND institution_id = ?",
+                """SELECT m.*, ea.exam_id
+                   FROM exam_marks m
+                   JOIN exam_assessments ea ON ea.id = m.assessment_id
+                   WHERE m.id = ? AND m.student_id = ? AND m.institution_id = ?""",
                 (body.mark_id, actor.student["id"], actor.institution_id),
             ).fetchone()
         )
         if not mark:
             raise HTTPException(404, "Mark record not found for this student.")
+        if _exam_pub_status(conn, mark["exam_id"], actor.institution_id) != "PUBLISHED":
+            raise HTTPException(409, "Revaluation requests can only be submitted for published results.")
+        dup = conn.execute(
+            """SELECT 1 FROM revaluation_requests
+               WHERE institution_id = ? AND mark_id = ? AND request_type = ? AND status IN ('PENDING', 'APPROVED')""",
+            (actor.institution_id, mark["id"], body.request_type),
+        ).fetchone()
+        if dup:
+            raise HTTPException(409, f"An active {body.request_type.lower()} request already exists for this mark.")
         rid = new_id("rev")
         ts = now_iso()
         conn.execute(
@@ -544,8 +627,12 @@ def review_revaluation(req_id: str, body: RevaluationReviewIn, actor: Actor = De
         rv = row(conn.execute("SELECT * FROM revaluation_requests WHERE id = ? AND institution_id = ?", (req_id, actor.institution_id)).fetchone())
         if not rv:
             raise HTTPException(404, "Revaluation request not found.")
+        if rv["status"] in ("REJECTED", "COMPLETED"):
+            raise HTTPException(409, f"Revaluation request is already finalized ({rv['status']}).")
+        if body.status == "REJECTED" and body.revised_total is not None:
+            raise HTTPException(400, "revised_total cannot be supplied when rejecting a revaluation request.")
         ts = now_iso()
-        if body.revised_total is not None:
+        if body.status == "COMPLETED" and body.revised_total is not None:
             mark = row(conn.execute("SELECT * FROM exam_marks WHERE id = ?", (rv["mark_id"],)).fetchone())
             assess = row(conn.execute("SELECT * FROM exam_assessments WHERE id = ?", (mark["assessment_id"],)).fetchone())
             max_marks = float(mark["max_marks"])
