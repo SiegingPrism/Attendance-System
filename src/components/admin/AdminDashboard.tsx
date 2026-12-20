@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import { CollegeClass, Student } from '../../types';
 import {
-  FileSpreadsheet, GraduationCap, Users, Calendar, Settings,
+  FileSpreadsheet, GraduationCap, Users, Calendar, Settings, Layers,
   AlertTriangle, Download, Megaphone, Upload, Trash2, Search,
   Plus, Send, CheckCircle2, Edit2, BookOpen, Filter, X,
   ShieldAlert,
@@ -32,6 +32,7 @@ import { OnboardingWizardTab } from './OnboardingWizardTab';
 import { AttendancePolicyCard } from './AttendancePolicyCard';
 import { CohortAssignmentsCard } from './CohortAssignmentsCard';
 import { SyllabusTab } from './SyllabusTab';
+import { BatchesTab } from './BatchesTab';
 import { getTerminology } from '../../utils/terminology';
 
 export const AdminDashboard: React.FC = () => {
@@ -46,7 +47,7 @@ export const AdminDashboard: React.FC = () => {
   const terms = getTerminology(currentInstitution?.institution_type);
   const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'SYLLABUS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'BATCHES' | 'SYLLABUS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
   const [isImportTimetableOpen, setIsImportTimetableOpen] = useState(false);
@@ -446,6 +447,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'STUDENTS', label: 'Students',           Icon: GraduationCap,   show: can('students.view') },
             { id: 'FACULTY',  label: terms.teacherLabelPlural, Icon: Users,       show: can('faculty.view') },
             { id: 'CLASSES',  label: 'Classes & Timetable',Icon: Calendar,        show: can('classes.view') },
+            { id: 'BATCHES',  label: 'Batches & Labs',     Icon: Layers,          show: can('classes.view') },
             { id: 'SYLLABUS', label: 'Syllabus',           Icon: BookOpen,        show: can('classes.view') },
             { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`, Icon: Calendar, show: can('terms.manage') },
             { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert,     show: can('roles.manage') },
@@ -1427,6 +1429,8 @@ export const AdminDashboard: React.FC = () => {
 
         {/* ── SETTINGS ── */}
         {activeTab === 'ROLES' && <RolesPermissionsTab />}
+
+        {activeTab === 'BATCHES' && <BatchesTab />}
 
         {activeTab === 'SYLLABUS' && <SyllabusTab />}
 

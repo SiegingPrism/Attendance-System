@@ -20,6 +20,10 @@ class AttendancePolicyIn(BaseModel):
     late_grace_minutes: int = Field(default=10, ge=0, le=120)
     late_credit: float = Field(default=1.0, ge=0.0, le=1.0)
     excused_counts_as_present: bool = True
+    min_theory_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    min_practical_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
+    min_tutorial_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    evaluate_components_independently: bool = False
 
 
 @router.get("/policies")
@@ -36,8 +40,9 @@ def update_policy(body: AttendancePolicyIn, actor: Actor = Depends(current_actor
     with transaction() as conn:
         conn.execute(
             """INSERT INTO attendance_policies
-               (institution_id, attendance_mode, allow_half_day, half_day_credit, late_grace_minutes, late_credit, excused_counts_as_present, updated_at)
-               VALUES (?,?,?,?,?,?,?,?)
+               (institution_id, attendance_mode, allow_half_day, half_day_credit, late_grace_minutes, late_credit, excused_counts_as_present,
+                min_theory_threshold, min_practical_threshold, min_tutorial_threshold, evaluate_components_independently, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(institution_id) DO UPDATE SET
                  attendance_mode = excluded.attendance_mode,
                  allow_half_day = excluded.allow_half_day,
@@ -45,6 +50,10 @@ def update_policy(body: AttendancePolicyIn, actor: Actor = Depends(current_actor
                  late_grace_minutes = excluded.late_grace_minutes,
                  late_credit = excluded.late_credit,
                  excused_counts_as_present = excluded.excused_counts_as_present,
+                 min_theory_threshold = excluded.min_theory_threshold,
+                 min_practical_threshold = excluded.min_practical_threshold,
+                 min_tutorial_threshold = excluded.min_tutorial_threshold,
+                 evaluate_components_independently = excluded.evaluate_components_independently,
                  updated_at = excluded.updated_at""",
             (
                 actor.institution_id,
@@ -54,6 +63,10 @@ def update_policy(body: AttendancePolicyIn, actor: Actor = Depends(current_actor
                 body.late_grace_minutes,
                 round(body.late_credit, 2),
                 int(body.excused_counts_as_present),
+                round(body.min_theory_threshold, 3),
+                round(body.min_practical_threshold, 3),
+                round(body.min_tutorial_threshold, 3),
+                int(body.evaluate_components_independently),
                 ts,
             ),
         )

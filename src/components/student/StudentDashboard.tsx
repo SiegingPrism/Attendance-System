@@ -15,6 +15,7 @@ import { HallTicketModal } from './HallTicketModal';
 import { ApplyLeaveModal } from './ApplyLeaveModal';
 import { AcademicCalendarModal } from '../common/AcademicCalendarModal';
 import { StudentSyllabusCard } from './StudentSyllabusCard';
+import { StudentBatchesCard } from './StudentBatchesCard';
 import { FaceEnrollmentModal } from './FaceEnrollmentModal';
 import { QRScannerModal } from './QRScannerModal';
 import { AttendanceCalculatorCard } from './AttendanceCalculatorCard';
@@ -1058,6 +1059,7 @@ export const StudentDashboard: React.FC = () => {
       )}
       </div>
 
+      <StudentBatchesCard />
       <StudentSyllabusCard />
 
       {/* Modal for submitting correction / OD requests */}

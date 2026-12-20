@@ -34,6 +34,8 @@ def student_out(r: dict[str, Any], face: dict[str, Any] | None, include_face_det
 def session_out(r: dict[str, Any]) -> dict[str, Any]:
     out = {k: r[k] for k in ("id", "class_id", "faculty_id", "start_time", "end_time", "status", "topic", "mode")}
     out["session_type"] = r.get("session_type") or "LECTURE"
+    out["batch_id"] = r.get("batch_id")
+    out["component_type"] = r.get("component_type") or "THEORY"
     out["term_id"] = r.get("term_id")
     out["require_location"] = bool(r.get("require_location"))
     # QR codes are fetched from /api/sessions/{id}/qr by the session owner only.
@@ -175,7 +177,13 @@ def is_enrolled(conn: sqlite3.Connection, student_id: str, class_id: str, *, on_
     ).fetchone() is not None
 
 
-def enrolled_student_ids(conn: sqlite3.Connection, class_id: str, *, on_date: str | None = None) -> list[str]:
+def enrolled_student_ids(
+    conn: sqlite3.Connection,
+    class_id: str,
+    *,
+    on_date: str | None = None,
+    batch_id: str | None = None,
+) -> list[str]:
     check_date = on_date or now_iso()[:10]
     base_ids = [
         r[0]
@@ -203,7 +211,31 @@ def enrolled_student_ids(conn: sqlite3.Connection, class_id: str, *, on_date: st
             (class_id, check_date, check_date),
         )
     ]
-    return list(dict.fromkeys([*base_ids, *period_ids]))
+    combined = list(dict.fromkeys([*base_ids, *period_ids]))
+    if not batch_id:
+        return combined
+    batch_sids = {
+        r[0]
+        for r in conn.execute(
+            """SELECT student_id FROM batch_memberships
+               WHERE batch_id = ?
+                 AND (effective_from IS NULL OR effective_from <= ?)
+                 AND (effective_to IS NULL OR effective_to >= ?)""",
+            (batch_id, check_date, check_date),
+        ).fetchall()
+    }
+    return [sid for sid in combined if sid in batch_sids]
+
+
+def is_in_batch(conn: sqlite3.Connection, student_id: str, batch_id: str, *, on_date: str | None = None) -> bool:
+    check_date = on_date or now_iso()[:10]
+    return conn.execute(
+        """SELECT 1 FROM batch_memberships
+           WHERE batch_id = ? AND student_id = ?
+             AND (effective_from IS NULL OR effective_from <= ?)
+             AND (effective_to IS NULL OR effective_to >= ?)""",
+        (batch_id, student_id, check_date, check_date),
+    ).fetchone() is not None
 
 
 # ── Leave ────────────────────────────────────────────────────────────────────
@@ -276,7 +308,7 @@ def finalize_absences(
     have = {r[0] for r in conn.execute("SELECT student_id FROM records WHERE session_id = ?", (session["id"],))}
     count = 0
     inst_id = session.get("institution_id") or DEFAULT_INSTITUTION_ID
-    for sid in enrolled_student_ids(conn, session["class_id"], on_date=day):
+    for sid in enrolled_student_ids(conn, session["class_id"], on_date=day, batch_id=session.get("batch_id")):
         if sid in have:
             continue
         status = "EXCUSED" if has_approved_leave(conn, sid, day) else "ABSENT"
@@ -382,6 +414,10 @@ def get_institution_policy(conn: sqlite3.Connection, institution_id: str) -> dic
             "late_grace_minutes": int(r["late_grace_minutes"]),
             "late_credit": float(r["late_credit"]),
             "excused_counts_as_present": bool(r["excused_counts_as_present"]),
+            "min_theory_threshold": float(r.get("min_theory_threshold") or 0.75),
+            "min_practical_threshold": float(r.get("min_practical_threshold") or 0.80),
+            "min_tutorial_threshold": float(r.get("min_tutorial_threshold") or 0.75),
+            "evaluate_components_independently": bool(r.get("evaluate_components_independently")),
             "updated_at": r.get("updated_at"),
         }
     inst = row(conn.execute("SELECT institution_type FROM institutions WHERE id = ?", (institution_id,)).fetchone())
@@ -394,6 +430,10 @@ def get_institution_policy(conn: sqlite3.Connection, institution_id: str) -> dic
         "late_grace_minutes": 10,
         "late_credit": 1.0,
         "excused_counts_as_present": True,
+        "min_theory_threshold": 0.75,
+        "min_practical_threshold": 0.80,
+        "min_tutorial_threshold": 0.75,
+        "evaluate_components_independently": False,
         "updated_at": None,
     }
 

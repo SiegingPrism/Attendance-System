@@ -17,7 +17,7 @@ from ..security import current_qr, distance_m, parse_qr, verify_qr_token
 from .. import face as facelib
 from .. import liveness
 from ..services import (
-    close_session, finalize_absences, flush_queued_alerts, get_institution_policy, get_session, is_enrolled, log_audit, resolve_term_id_for_date, session_out, status_credit, subject_name_for_class, upsert_record,
+    close_session, finalize_absences, flush_queued_alerts, get_institution_policy, get_session, is_enrolled, is_in_batch, log_audit, resolve_term_id_for_date, session_out, status_credit, subject_name_for_class, upsert_record,
 )
 
 router = APIRouter(prefix="/api", tags=["attendance"])
@@ -39,6 +39,8 @@ class StartSessionIn(BaseModel):
     longitude: float | None = None
     radius_m: int | None = Field(default=None, ge=20, le=2000)
     session_type: Literal["LECTURE", "PERIOD", "DAILY"] | None = None
+    batch_id: str | None = None
+    component_type: Literal["THEORY", "PRACTICAL", "TUTORIAL", "WORKSHOP"] = "THEORY"
 
 
 class QRCheckIn(BaseModel):
@@ -81,6 +83,8 @@ class RollCallIn(BaseModel):
     roster: list[RollCallEntry]
     request_id: str | None = Field(default=None, max_length=80)
     session_type: Literal["LECTURE", "PERIOD", "DAILY"] | None = None
+    batch_id: str | None = None
+    component_type: Literal["THEORY", "PRACTICAL", "TUTORIAL", "WORKSHOP"] = "THEORY"
 
 
 class FaceEnrollIn(BaseModel):
@@ -183,6 +187,8 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
             "id": new_id("sess"), "class_id": cls["id"], "faculty_id": acting_faculty_id, "start_time": start_ts,
             "end_time": None, "status": "ACTIVE", "topic": (body.topic or "").strip() or None, "mode": body.mode,
             "session_type": session_type,
+            "batch_id": body.batch_id,
+            "component_type": body.component_type,
             "require_location": int(body.require_location),
             "latitude": body.latitude if body.require_location else None,
             "longitude": body.longitude if body.require_location else None,
@@ -192,9 +198,9 @@ def start_session(body: StartSessionIn, actor: Actor = Depends(current_actor)):
         }
         conn.execute(
             """INSERT INTO sessions
-               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, session_type, require_location, latitude, longitude, radius_m, term_id, institution_id)
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, session_type, batch_id, component_type, require_location, latitude, longitude, radius_m, term_id, institution_id)
                VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :session_type, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
+               :mode, :session_type, :batch_id, :component_type, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
             sess,
         )
     if pending_alerts:
@@ -253,6 +259,8 @@ def qr_check_in(body: QRCheckIn, actor: Actor = Depends(current_actor)):
             raise HTTPException(400, "This QR code has expired. Scan the code currently on the screen.")
         if not is_enrolled(conn, student["id"], sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "You are not enrolled in this class.")
+        if sess.get("batch_id") and not is_in_batch(conn, student["id"], sess["batch_id"], on_date=sess["start_time"][:10]):
+            raise HTTPException(403, "You are not assigned to this practical/tutorial batch.")
         if sess["require_location"]:
             if body.latitude is None or body.longitude is None:
                 raise HTTPException(400, "This class requires your location. Allow location access and scan again.")
@@ -321,6 +329,8 @@ def face_mark(session_id: str, body: FaceMarkIn, actor: Actor = Depends(current_
             raise HTTPException(409, "Session is closed.")
         if not is_enrolled(conn, body.student_id, sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "Student is not enrolled in this class.")
+        if sess.get("batch_id") and not is_in_batch(conn, body.student_id, sess["batch_id"], on_date=sess["start_time"][:10]):
+            raise HTTPException(403, "Student is not assigned to this practical/tutorial batch.")
         gallery = facelib.load_class_gallery(conn, sess["class_id"])
         ok, why, distance = facelib.verify_student(gallery, probes, body.student_id)
         if not ok:
@@ -410,6 +420,8 @@ def manual_mark(body: ManualMarkIn, actor: Actor = Depends(current_actor)):
                 raise HTTPException(400, "Half-day attendance is disabled by this institution's attendance policy.")
         if not is_enrolled(conn, body.student_id, sess["class_id"], on_date=sess["start_time"][:10]):
             raise HTTPException(403, "Student is not enrolled in this class.")
+        if sess.get("batch_id") and not is_in_batch(conn, body.student_id, sess["batch_id"], on_date=sess["start_time"][:10]):
+            raise HTTPException(403, "Student is not assigned to this practical/tutorial batch.")
         prev = row(conn.execute("SELECT status FROM records WHERE session_id = ? AND student_id = ?", (sess["id"], body.student_id)).fetchone())
         rec = upsert_record(conn, sess, body.student_id, body.status, "MANUAL", actor.user["id"])
         log_audit(
@@ -447,6 +459,8 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
             "id": sess_id, "class_id": cls["id"], "faculty_id": cls["faculty_id"],
             "start_time": f"{body.date}T{now_iso()[11:19]}", "end_time": None, "status": "CLOSED",
             "topic": (body.topic or "").strip() or None, "mode": "MANUAL", "session_type": session_type,
+            "batch_id": body.batch_id,
+            "component_type": body.component_type,
             "require_location": 0,
             "latitude": None, "longitude": None, "radius_m": None,
             "term_id": resolve_term_id_for_date(conn, body.date, actor.institution_id),
@@ -455,9 +469,9 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
         sess["end_time"] = sess["start_time"]
         conn.execute(
             """INSERT INTO sessions
-               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, session_type, require_location, latitude, longitude, radius_m, term_id, institution_id)
+               (id, class_id, faculty_id, start_time, end_time, status, topic, mode, session_type, batch_id, component_type, require_location, latitude, longitude, radius_m, term_id, institution_id)
                VALUES (:id, :class_id, :faculty_id, :start_time, :end_time, :status, :topic,
-               :mode, :session_type, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
+               :mode, :session_type, :batch_id, :component_type, :require_location, :latitude, :longitude, :radius_m, :term_id, :institution_id)""",
             sess,
         )
         count = 0
@@ -466,6 +480,8 @@ def roll_call(body: RollCallIn, actor: Actor = Depends(current_actor)):
         audit_rows: list[tuple] = []
         for entry in body.roster:
             if not is_enrolled(conn, entry.student_id, cls["id"], on_date=body.date):
+                continue
+            if body.batch_id and not is_in_batch(conn, entry.student_id, body.batch_id, on_date=body.date):
                 continue
             upsert_record(conn, sess, entry.student_id, entry.status, "MANUAL", actor.user["id"])
             audit_rows.append((

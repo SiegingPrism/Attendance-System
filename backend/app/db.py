@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     longitude REAL,
     radius_m INTEGER,
     term_id TEXT,
+    batch_id TEXT,
+    component_type TEXT NOT NULL DEFAULT 'THEORY',
     session_type TEXT NOT NULL DEFAULT 'LECTURE'
 );
 
@@ -415,6 +417,10 @@ CREATE TABLE IF NOT EXISTS attendance_policies (
     late_grace_minutes INTEGER NOT NULL DEFAULT 10,
     late_credit REAL NOT NULL DEFAULT 1.0,
     excused_counts_as_present INTEGER NOT NULL DEFAULT 1,
+    min_theory_threshold REAL NOT NULL DEFAULT 0.75,
+    min_practical_threshold REAL NOT NULL DEFAULT 0.80,
+    min_tutorial_threshold REAL NOT NULL DEFAULT 0.75,
+    evaluate_components_independently INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
 
@@ -465,6 +471,46 @@ CREATE TABLE IF NOT EXISTS lecture_progress (
     recorded_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (session_id, topic_id)
+);
+
+CREATE TABLE IF NOT EXISTS class_batches (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    term_id TEXT,
+    name TEXT NOT NULL,
+    batch_type TEXT NOT NULL DEFAULT 'PRACTICAL' CHECK (batch_type IN ('PRACTICAL','LAB','TUTORIAL','WORKSHOP')),
+    faculty_id TEXT,
+    room TEXT DEFAULT '',
+    day_of_week TEXT DEFAULT '',
+    schedule_time TEXT DEFAULT '',
+    duration_hours REAL NOT NULL DEFAULT 2.0,
+    capacity INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batch_memberships (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    batch_id TEXT NOT NULL REFERENCES class_batches(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    effective_from TEXT,
+    effective_to TEXT,
+    UNIQUE (batch_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS batch_experiments (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    batch_id TEXT REFERENCES class_batches(id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    experiment_number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','COMPLETED')),
+    conducted_date TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -671,7 +717,7 @@ _ADDED_COLUMNS = {
     "enrollments": {"effective_from": "TEXT", "effective_to": "TEXT", "suspended_from": "TEXT", "suspended_to": "TEXT", **_INST_COL},
     "enrollment_suspensions": {**_INST_COL},
     "enrollment_periods": {**_INST_COL},
-    "sessions": {"term_id": "TEXT", "session_type": "TEXT NOT NULL DEFAULT 'LECTURE'", **_INST_COL},
+    "sessions": {"term_id": "TEXT", "session_type": "TEXT NOT NULL DEFAULT 'LECTURE'", "batch_id": "TEXT", "component_type": "TEXT NOT NULL DEFAULT 'THEORY'", **_INST_COL},
     "records": {"face_distance": "REAL", "liveness": "TEXT", **_INST_COL},
     "correction_requests": {"original_status": "TEXT", "audit_log_id": "TEXT", **_INST_COL},
     "leave_applications": {**_INST_COL},
@@ -685,6 +731,12 @@ _ADDED_COLUMNS = {
     "academic_terms": {**_INST_COL},
     "cancelled_lectures": {**_INST_COL},
     "lecture_overrides": {**_INST_COL},
+    "attendance_policies": {
+        "min_theory_threshold": "REAL NOT NULL DEFAULT 0.75",
+        "min_practical_threshold": "REAL NOT NULL DEFAULT 0.80",
+        "min_tutorial_threshold": "REAL NOT NULL DEFAULT 0.75",
+        "evaluate_components_independently": "INTEGER NOT NULL DEFAULT 0",
+    },
     "cohort_assignments": {
         "term_id": "TEXT",
         "effective_from": "TEXT",

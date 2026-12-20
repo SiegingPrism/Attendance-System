@@ -506,3 +506,50 @@ CREATE TABLE IF NOT EXISTS lecture_progress (
     updated_at TEXT NOT NULL,
     UNIQUE (session_id, topic_id)
 );
+
+CREATE TABLE IF NOT EXISTS class_batches (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    term_id TEXT,
+    name TEXT NOT NULL,
+    batch_type TEXT NOT NULL DEFAULT 'PRACTICAL' CHECK (batch_type IN ('PRACTICAL', 'LAB', 'TUTORIAL', 'WORKSHOP')),
+    faculty_id TEXT,
+    room TEXT DEFAULT '',
+    day_of_week TEXT DEFAULT '',
+    schedule_time TEXT DEFAULT '',
+    duration_hours DOUBLE PRECISION NOT NULL DEFAULT 2.0,
+    capacity INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batch_memberships (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    batch_id TEXT NOT NULL REFERENCES class_batches(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    effective_from TEXT,
+    effective_to TEXT,
+    UNIQUE (batch_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS batch_experiments (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    batch_id TEXT REFERENCES class_batches(id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    experiment_number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED')),
+    conducted_date TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL
+);
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS batch_id TEXT;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS component_type TEXT NOT NULL DEFAULT 'THEORY';
+ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS min_theory_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75;
+ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS min_practical_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.80;
+ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS min_tutorial_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75;
+ALTER TABLE attendance_policies ADD COLUMN IF NOT EXISTS evaluate_components_independently INTEGER NOT NULL DEFAULT 0;
