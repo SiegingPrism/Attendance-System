@@ -558,6 +558,12 @@ CREATE TABLE IF NOT EXISTS eligibility_decisions (
     reason TEXT,
     decided_by TEXT,
     decided_at TEXT,
+    student_name TEXT,
+    roll_number TEXT,
+    enrollment_number TEXT,
+    semester INTEGER,
+    division TEXT,
+    department_name TEXT,
     UNIQUE (exam_id, student_id)
 );
 """
@@ -784,6 +790,14 @@ _ADDED_COLUMNS = {
         "min_practical_threshold": "REAL NOT NULL DEFAULT 0.80",
         "min_tutorial_threshold": "REAL NOT NULL DEFAULT 0.75",
         "evaluate_components_independently": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "eligibility_decisions": {
+        "student_name": "TEXT",
+        "roll_number": "TEXT",
+        "enrollment_number": "TEXT",
+        "semester": "INTEGER",
+        "division": "TEXT",
+        "department_name": "TEXT",
     },
     "cohort_assignments": {
         "term_id": "TEXT",

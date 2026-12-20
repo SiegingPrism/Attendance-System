@@ -93,3 +93,57 @@ def test_phase9_5_exams_condonation_detention_and_batch_component(server):
     # Cross-institution isolation
     assert cb.get("/api/exams").json()["exams"] == []
     assert cb.get(f"/api/exams/{exam['id']}/eligibility").status_code == 404
+
+    # Phase 9.5.1 regression: frozen exam rejects new condonation submissions and reviews
+    assert sc.post("/api/condonations", json={"exam_id": exam["id"], "reason": "Too late"}).status_code == 409
+    assert ca.put(f"/api/condonations/{c_req['id']}/review", json={"action": "REJECT"}).status_code == 409
+
+    # Phase 9.5.1 regression: adding a new student leaves frozen snapshot completely unchanged
+    s3_res = ca.post("/api/students", json={"name": "Charlie New", "roll_number": "03", "enrollment_number": "EX-03", "semester": 3, "division": "A"}).json()
+    s3, s3_pw = s3_res["student"], s3_res["temp_password"]
+    frozen_rows = ca.get(f"/api/exams/{exam['id']}/eligibility").json()["students"]
+    assert len(frozen_rows) == 2
+    assert all(r["student_id"] != s3["id"] for r in frozen_rows)
+
+    # Phase 9.5.1 regression: approved condonation from Term 1 does NOT affect Term 2
+    term2 = ca.post("/api/terms", json={"name": "Term 2027", "start_date": "2027-01-01", "end_date": "2027-05-31"}).json()
+    exam2 = ca.post("/api/exams", json={"name": "Final 2027", "exam_type": "FINAL", "term_id": term2["id"], "min_overall_threshold": 0.75}).json()
+    ca.post("/api/roll-call", json={"class_id": cls["id"], "date": "2027-02-01", "topic": "T2", "roster": [{"student_id": s1["id"], "status": "ABSENT"}]})
+    t2_elig = {r["student_id"]: r for r in ca.get(f"/api/exams/{exam2['id']}/eligibility").json()["students"]}
+    assert t2_elig[s1["id"]]["decision"] == "SHORTAGE"
+
+    # Phase 9.5.1 regression: approved/rejected condonation cannot be reopened via RECOMMEND
+    c2 = sc.post("/api/condonations", json={"exam_id": exam2["id"], "reason": "Another reason"}).json()
+    assert ca.put(f"/api/condonations/{c2['id']}/review", json={"action": "APPROVE"}).json()["status"] == "APPROVED"
+    assert ca.put(f"/api/condonations/{c2['id']}/review", json={"action": "RECOMMEND"}).status_code == 409
+
+    # Phase 9.5.1 regression: unrelated faculty cannot review or list another teacher's student condonations
+    fac2_res = ca.post("/api/faculty", json={"name": "Unrelated Prof", "email": "other@exma.edu", "employee_id": "E-02", "department_id": dept, "designation": "Assistant Professor"}).json()
+    f2_pw = fac2_res["temp_password"]
+    fc2 = TestClient(app)
+    assert fc2.post("/api/auth/login", json={"identifier": "other@exma.edu", "password": f2_pw, "role": "FACULTY", "institution_code": "EXMA"}).status_code == 200
+    fc2.post("/api/auth/change-password", json={"current_password": f2_pw, "new_password": "new-fac-password-2"})
+    assert fc2.get("/api/condonations").json()["requests"] == []
+    c3 = sc.post("/api/condonations", json={"exam_id": exam2["id"], "reason": "Pending test"}).json()
+    assert fc2.put(f"/api/condonations/{c3['id']}/review", json={"action": "RECOMMEND"}).status_code == 403
+
+    # Phase 9.5.1 regression: independent practical shortage fails even when overall >= 75%
+    ca.put(
+        "/api/policies",
+        json={
+            "attendance_mode": "LECTURE", "allow_half_day": False, "half_day_credit": 0.5,
+            "late_grace_minutes": 10, "late_credit": 1.0, "excused_counts_as_present": True,
+            "min_theory_threshold": 0.75, "min_practical_threshold": 0.80, "min_tutorial_threshold": 0.75,
+            "evaluate_components_independently": True,
+        },
+    )
+    term3 = ca.post("/api/terms", json={"name": "Term 2028", "start_date": "2028-01-01", "end_date": "2028-05-31"}).json()
+    exam3 = ca.post("/api/exams", json={"name": "Final 2028", "exam_type": "FINAL", "term_id": term3["id"], "min_overall_threshold": 0.75}).json()
+    # s1 gets 9 THEORY PRESENT (100%) + 1 LAB ABSENT (0%) => 90% overall, 0% practical => SHORTAGE
+    for i in range(9):
+        ca.post("/api/roll-call", json={"class_id": cls["id"], "date": f"2028-02-0{i+1}", "topic": f"T{i}", "roster": [{"student_id": s1["id"], "status": "PRESENT"}]})
+    ca.post("/api/roll-call", json={"class_id": cls["id"], "batch_id": bat["id"], "date": "2028-02-10", "topic": "Lab 1", "roster": [{"student_id": s1["id"], "status": "ABSENT"}]})
+    e3 = {r["student_id"]: r for r in ca.get(f"/api/exams/{exam3['id']}/eligibility").json()["students"]}
+    assert e3[s1["id"]]["display_pct"] == 90.0
+    assert e3[s1["id"]]["decision"] == "SHORTAGE"
+    assert "PRACTICAL" in (e3[s1["id"]]["reason"] or "")

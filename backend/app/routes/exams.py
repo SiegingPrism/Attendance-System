@@ -1,10 +1,10 @@
-"""Phase 9.5: Exam Eligibility, Detention & Condonation Management."""
+"""Phase 9.5 / 9.5.1: Exam Eligibility, Detention & Condonation Management."""
 from __future__ import annotations
 
 import math
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import new_id, now_iso, row, transaction
@@ -52,10 +52,85 @@ def _classes_needed(credit: float, conducted: int, threshold: float) -> int:
     return max(1, math.ceil((threshold * conducted - credit) / (1.0 - threshold) - 1e-9))
 
 
+def _scoped_student_ids(conn, actor: Actor) -> set[str] | None:
+    """Return None for institution-wide access, or the allowed student_id set for HOD/Faculty."""
+    if actor.role in ("ADMIN", "SUPER_ADMIN") and not actor.department_id:
+        return None
+    if actor.department_id:
+        return {
+            r["id"]
+            for r in all_rows(
+                conn,
+                "SELECT id FROM students WHERE institution_id = ? AND department_id = ?",
+                (actor.institution_id, actor.department_id),
+            )
+        }
+    if actor.role == "FACULTY" and actor.faculty:
+        fid = actor.faculty["id"]
+        enrolled = {
+            r["student_id"]
+            for r in all_rows(
+                conn,
+                """SELECT DISTINCT e.student_id
+                   FROM enrollments e
+                   JOIN classes c ON c.id = e.class_id
+                   WHERE c.faculty_id = ? AND c.institution_id = ?""",
+                (fid, actor.institution_id),
+            )
+        }
+        return enrolled
+    return set()
+
+
+def _canonical_component(comp: str) -> str:
+    if comp in ("PRACTICAL", "LAB", "WORKSHOP"):
+        return "PRACTICAL"
+    if comp == "TUTORIAL":
+        return "TUTORIAL"
+    return "THEORY"
+
+
 def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dict]:
-    """Compute live unrounded eligibility from CLOSED sessions in the exam's term & cutoff date."""
+    """Compute live unrounded eligibility from CLOSED sessions in the exam's term & cutoff date.
+
+    When an exam is FROZEN, returns strictly the stored immutable snapshot rows from
+    `eligibility_decisions` so adding, promoting, or removing students never alters history.
+    """
+    if exam["status"] == "FROZEN":
+        snaps = all_rows(
+            conn,
+            "SELECT * FROM eligibility_decisions WHERE exam_id = ? AND institution_id = ? ORDER BY semester, division, roll_number",
+            (exam["id"], institution_id),
+        )
+        return [
+            {
+                "student_id": snap["student_id"],
+                "name": snap.get("student_name") or "Former Student",
+                "roll_number": snap.get("roll_number") or "—",
+                "enrollment_number": snap.get("enrollment_number") or "—",
+                "semester": snap.get("semester") or 0,
+                "division": snap.get("division") or "—",
+                "department_name": snap.get("department_name") or "—",
+                "conducted": snap["conducted"],
+                "attended_credit": snap["attended_credit"],
+                "raw_ratio": snap["raw_ratio"],
+                "display_pct": snap["display_pct"],
+                "classes_needed": snap["classes_needed"],
+                "decision": snap["decision"],
+                "reason": snap.get("reason"),
+                "frozen": True,
+            }
+            for snap in snaps
+        ]
+
     policy = get_institution_policy(conn, institution_id)
     threshold = float(exam["min_overall_threshold"])
+    independent = bool(policy["evaluate_components_independently"])
+    comp_thresholds = {
+        "THEORY": float(policy["min_theory_threshold"]),
+        "PRACTICAL": float(policy["min_practical_threshold"]),
+        "TUTORIAL": float(policy["min_tutorial_threshold"]),
+    }
 
     students = all_rows(
         conn,
@@ -67,7 +142,6 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
         (institution_id,),
     )
 
-    # Term & cutoff filtering
     if exam.get("term_id"):
         t_row = row(conn.execute("SELECT * FROM academic_terms WHERE id = ? AND institution_id = ?", (exam["term_id"], institution_id)).fetchone())
         if t_row:
@@ -88,7 +162,7 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
 
     rec_rows = all_rows(
         conn,
-        f"""SELECT r.student_id, r.status
+        f"""SELECT r.student_id, r.status, COALESCE(sess.component_type, 'THEORY') AS comp
             FROM records r
             JOIN sessions sess ON sess.id = r.session_id
             WHERE r.institution_id = ? AND sess.status = 'CLOSED' AND {term_clause}{cutoff_clause}""",
@@ -96,55 +170,55 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
     )
 
     stats: dict[str, dict] = {}
+    comp_stats: dict[str, dict[str, dict]] = {}
     for rec in rec_rows:
         sid = rec["student_id"]
+        cr = status_credit(rec["status"], policy)
         bucket = stats.setdefault(sid, {"conducted": 0, "credit": 0.0})
         bucket["conducted"] += 1
-        bucket["credit"] += status_credit(rec["status"], policy)
+        bucket["credit"] += cr
+        ck = _canonical_component(rec["comp"])
+        cb = comp_stats.setdefault(sid, {}).setdefault(ck, {"conducted": 0, "credit": 0.0})
+        cb["conducted"] += 1
+        cb["credit"] += cr
 
     existing_decisions = {
         d["student_id"]: d
         for d in all_rows(conn, "SELECT * FROM eligibility_decisions WHERE exam_id = ? AND institution_id = ?", (exam["id"], institution_id))
     }
-    approved_condonations = {
-        c["student_id"]
-        for c in all_rows(
+
+    # Restrict approved condonations strictly to this exam OR same academic term.
+    if exam.get("term_id"):
+        cond_rows = all_rows(
             conn,
-            "SELECT student_id FROM condonation_requests WHERE institution_id = ? AND status = 'APPROVED' AND (exam_id = ? OR exam_id IS NULL)",
+            """SELECT student_id FROM condonation_requests
+               WHERE institution_id = ? AND status = 'APPROVED'
+                 AND (exam_id = ? OR (exam_id IS NULL AND term_id = ?))""",
+            (institution_id, exam["id"], exam["term_id"]),
+        )
+    else:
+        cond_rows = all_rows(
+            conn,
+            "SELECT student_id FROM condonation_requests WHERE institution_id = ? AND status = 'APPROVED' AND exam_id = ?",
             (institution_id, exam["id"]),
         )
-    }
+    approved_condonations = {c["student_id"] for c in cond_rows}
 
     results = []
     for stu in students:
         sid = stu["id"]
-        if exam["status"] == "FROZEN" and sid in existing_decisions:
-            snap = existing_decisions[sid]
-            results.append({
-                "student_id": sid,
-                "name": stu["name"],
-                "roll_number": stu["roll_number"],
-                "enrollment_number": stu["enrollment_number"],
-                "semester": stu["semester"],
-                "division": stu["division"],
-                "department_name": stu.get("department_name") or "—",
-                "conducted": snap["conducted"],
-                "attended_credit": snap["attended_credit"],
-                "raw_ratio": snap["raw_ratio"],
-                "display_pct": snap["display_pct"],
-                "classes_needed": snap["classes_needed"],
-                "decision": snap["decision"],
-                "reason": snap.get("reason"),
-                "frozen": True,
-            })
-            continue
-
         b = stats.get(sid, {"conducted": 0, "credit": 0.0})
         conducted = int(b["conducted"])
         credit = float(b["credit"])
         raw_ratio = (credit / conducted) if conducted > 0 else None
         display_pct = round(raw_ratio * 100, 1) if raw_ratio is not None else None
         needed = _classes_needed(credit, conducted, threshold)
+
+        failed_components: list[str] = []
+        if independent and sid in comp_stats:
+            for ck, cb in comp_stats[sid].items():
+                if cb["conducted"] > 0 and (cb["credit"] / cb["conducted"]) + 1e-9 < comp_thresholds[ck]:
+                    failed_components.append(f"{ck} ({round((cb['credit'] / cb['conducted']) * 100, 1)}% < {round(comp_thresholds[ck] * 100)}%)")
 
         dec_row = existing_decisions.get(sid)
         if dec_row and dec_row["decision"] in ("CONDONED", "DETAINED", "ELIGIBLE", "PENDING_REVIEW"):
@@ -153,16 +227,18 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
         elif conducted == 0:
             decision = "NO_RECORDS"
             reason = "No finalized attendance records in this period."
-        elif raw_ratio is not None and (raw_ratio + 1e-9 >= threshold):
+        elif raw_ratio is not None and (raw_ratio + 1e-9 >= threshold) and not failed_components:
             decision = "ELIGIBLE"
             reason = None
         elif sid in approved_condonations:
             decision = "CONDONED"
             reason = "Approved condonation request."
         else:
-            # Never auto-finalize DETAINED without explicit human review.
             decision = "SHORTAGE"
-            reason = f"Below {round(threshold * 100)}% requirement; requires review."
+            if failed_components:
+                reason = f"Component shortage: {', '.join(failed_components)}."
+            else:
+                reason = f"Below {round(threshold * 100)}% requirement; requires review."
 
         results.append({
             "student_id": sid,
@@ -226,6 +302,9 @@ def get_exam_eligibility(exam_id: str, actor: Actor = Depends(current_actor)):
         if not exam:
             raise HTTPException(404, "Exam not found.")
         rows_out = _compute_exam_eligibility(conn, exam, actor.institution_id)
+        allowed = _scoped_student_ids(conn, actor)
+        if allowed is not None:
+            rows_out = [r for r in rows_out if r["student_id"] in allowed]
     counts: dict[str, int] = {}
     for r in rows_out:
         counts[r["decision"]] = counts.get(r["decision"], 0) + 1
@@ -234,7 +313,6 @@ def get_exam_eligibility(exam_id: str, actor: Actor = Depends(current_actor)):
 
 @router.post("/exams/{exam_id}/decisions")
 def set_eligibility_decision(exam_id: str, body: DecisionIn, actor: Actor = Depends(current_actor)):
-    """Authorized human review decision (CONDONED / DETAINED / ELIGIBLE / PENDING_REVIEW)."""
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "settings.manage")
     with transaction() as conn:
@@ -243,6 +321,9 @@ def set_eligibility_decision(exam_id: str, body: DecisionIn, actor: Actor = Depe
             raise HTTPException(404, "Exam not found.")
         if exam["status"] == "FROZEN":
             raise HTTPException(409, "This exam eligibility list is frozen.")
+        allowed = _scoped_student_ids(conn, actor)
+        if allowed is not None and body.student_id not in allowed:
+            raise HTTPException(403, "Student is outside your scope.")
         live = _compute_exam_eligibility(conn, exam, actor.institution_id)
         target = next((r for r in live if r["student_id"] == body.student_id), None)
         if not target:
@@ -253,22 +334,28 @@ def set_eligibility_decision(exam_id: str, body: DecisionIn, actor: Actor = Depe
             conn.execute(
                 """UPDATE eligibility_decisions
                    SET conducted = ?, attended_credit = ?, raw_ratio = ?, display_pct = ?,
-                       classes_needed = ?, decision = ?, reason = ?, decided_by = ?, decided_at = ?
+                       classes_needed = ?, decision = ?, reason = ?, decided_by = ?, decided_at = ?,
+                       student_name = ?, roll_number = ?, enrollment_number = ?, semester = ?, division = ?, department_name = ?
                    WHERE id = ?""",
                 (
                     target["conducted"], target["attended_credit"], target["raw_ratio"], target["display_pct"],
-                    target["classes_needed"], body.decision, body.reason.strip(), actor.user["id"], ts, existing["id"],
+                    target["classes_needed"], body.decision, body.reason.strip(), actor.user["id"], ts,
+                    target["name"], target["roll_number"], target["enrollment_number"],
+                    target["semester"], target["division"], target["department_name"], existing["id"],
                 ),
             )
         else:
             conn.execute(
                 """INSERT INTO eligibility_decisions
-                   (id, institution_id, exam_id, student_id, conducted, attended_credit, raw_ratio, display_pct, classes_needed, decision, reason, decided_by, decided_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (id, institution_id, exam_id, student_id, conducted, attended_credit, raw_ratio, display_pct, classes_needed, decision, reason, decided_by, decided_at,
+                    student_name, roll_number, enrollment_number, semester, division, department_name)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     new_id("eld"), actor.institution_id, exam_id, body.student_id,
                     target["conducted"], target["attended_credit"], target["raw_ratio"], target["display_pct"],
                     target["classes_needed"], body.decision, body.reason.strip(), actor.user["id"], ts,
+                    target["name"], target["roll_number"], target["enrollment_number"],
+                    target["semester"], target["division"], target["department_name"],
                 ),
             )
         log_audit(
@@ -282,7 +369,6 @@ def set_eligibility_decision(exam_id: str, body: DecisionIn, actor: Actor = Depe
 
 @router.post("/exams/{exam_id}/freeze")
 def freeze_exam_eligibility(exam_id: str, actor: Actor = Depends(current_actor)):
-    """Persist an immutable snapshot of exam eligibility for historical reference."""
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "settings.manage")
     with transaction() as conn:
@@ -299,19 +385,28 @@ def freeze_exam_eligibility(exam_id: str, actor: Actor = Depends(current_actor))
                 conn.execute(
                     """UPDATE eligibility_decisions
                        SET conducted = ?, attended_credit = ?, raw_ratio = ?, display_pct = ?,
-                           classes_needed = ?, decision = ?, reason = COALESCE(reason, ?)
+                           classes_needed = ?, decision = ?, reason = COALESCE(reason, ?),
+                           student_name = ?, roll_number = ?, enrollment_number = ?, semester = ?, division = ?, department_name = ?
                        WHERE id = ?""",
-                    (r["conducted"], r["attended_credit"], r["raw_ratio"], r["display_pct"], r["classes_needed"], r["decision"], r["reason"], existing["id"]),
+                    (
+                        r["conducted"], r["attended_credit"], r["raw_ratio"], r["display_pct"],
+                        r["classes_needed"], r["decision"], r["reason"],
+                        r["name"], r["roll_number"], r["enrollment_number"],
+                        r["semester"], r["division"], r["department_name"], existing["id"],
+                    ),
                 )
             else:
                 conn.execute(
                     """INSERT INTO eligibility_decisions
-                       (id, institution_id, exam_id, student_id, conducted, attended_credit, raw_ratio, display_pct, classes_needed, decision, reason, decided_by, decided_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       (id, institution_id, exam_id, student_id, conducted, attended_credit, raw_ratio, display_pct, classes_needed, decision, reason, decided_by, decided_at,
+                        student_name, roll_number, enrollment_number, semester, division, department_name)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         new_id("eld"), actor.institution_id, exam_id, r["student_id"],
                         r["conducted"], r["attended_credit"], r["raw_ratio"], r["display_pct"],
                         r["classes_needed"], r["decision"], r["reason"], actor.user["id"], ts,
+                        r["name"], r["roll_number"], r["enrollment_number"],
+                        r["semester"], r["division"], r["department_name"],
                     ),
                 )
         conn.execute("UPDATE exams SET status = 'FROZEN', frozen_at = ? WHERE id = ?", (ts, exam_id))
@@ -344,6 +439,9 @@ def list_condonations(actor: Actor = Depends(current_actor)):
                    ORDER BY c.created_at DESC""",
                 (actor.institution_id,),
             )
+            allowed = _scoped_student_ids(conn, actor)
+            if allowed is not None:
+                items = [c for c in items if c["student_id"] in allowed]
     return {"requests": items}
 
 
@@ -354,13 +452,21 @@ def submit_condonation(body: CondonationIn, actor: Actor = Depends(current_actor
     if not stu:
         raise HTTPException(404, "Student profile not found.")
     with transaction() as conn:
+        term_id = body.term_id
+        if body.exam_id:
+            ex = row(conn.execute("SELECT * FROM exams WHERE id = ? AND institution_id = ?", (body.exam_id, actor.institution_id)).fetchone())
+            if not ex:
+                raise HTTPException(404, "Exam not found.")
+            if ex["status"] == "FROZEN":
+                raise HTTPException(409, "Cannot submit condonation requests for a frozen exam.")
+            term_id = term_id or ex.get("term_id")
         cid = new_id("cnd")
         ts = now_iso()
         conn.execute(
             """INSERT INTO condonation_requests
                (id, institution_id, student_id, exam_id, term_id, reason, document_name, status, faculty_recommendation, admin_comment, reviewed_by, created_at, updated_at)
                VALUES (?,?,?,?,?,?,?, 'PENDING', NULL, NULL, NULL, ?, ?)""",
-            (cid, actor.institution_id, stu["id"], body.exam_id, body.term_id, body.reason.strip(), body.document_name, ts, ts),
+            (cid, actor.institution_id, stu["id"], body.exam_id, term_id, body.reason.strip(), body.document_name, ts, ts),
         )
         created = row(conn.execute("SELECT * FROM condonation_requests WHERE id = ?", (cid,)).fetchone())
     return created
@@ -368,7 +474,6 @@ def submit_condonation(body: CondonationIn, actor: Actor = Depends(current_actor
 
 @router.put("/condonations/{req_id}/review")
 def review_condonation(req_id: str, body: CondonationReviewIn, actor: Actor = Depends(current_actor)):
-    """Faculty can recommend; Admin can approve or reject. Original attendance records are preserved."""
     if body.action == "RECOMMEND":
         require_roles(actor, "FACULTY", "ADMIN", "SUPER_ADMIN")
     else:
@@ -378,6 +483,17 @@ def review_condonation(req_id: str, body: CondonationReviewIn, actor: Actor = De
         req = row(conn.execute("SELECT * FROM condonation_requests WHERE id = ? AND institution_id = ?", (req_id, actor.institution_id)).fetchone())
         if not req:
             raise HTTPException(404, "Condonation request not found.")
+        allowed = _scoped_student_ids(conn, actor)
+        if allowed is not None and req["student_id"] not in allowed:
+            raise HTTPException(403, "You are not authorized to review this student's application.")
+        if req.get("exam_id"):
+            ex = row(conn.execute("SELECT status FROM exams WHERE id = ?", (req["exam_id"],)).fetchone())
+            if ex and ex["status"] == "FROZEN":
+                raise HTTPException(409, "Cannot review condonation requests for a frozen exam.")
+        if req["status"] in ("APPROVED", "REJECTED"):
+            raise HTTPException(409, f"This application has already been {req['status'].lower()} and cannot be modified.")
+        if body.action == "RECOMMEND" and req["status"] != "PENDING":
+            raise HTTPException(409, "Only pending applications can be recommended.")
         ts = now_iso()
         if body.action == "RECOMMEND":
             new_status = "RECOMMENDED"

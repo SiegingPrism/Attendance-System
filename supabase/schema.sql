@@ -599,5 +599,18 @@ CREATE TABLE IF NOT EXISTS eligibility_decisions (
     reason TEXT,
     decided_by TEXT,
     decided_at TEXT,
+    student_name TEXT,
+    roll_number TEXT,
+    enrollment_number TEXT,
+    semester INTEGER,
+    division TEXT,
+    department_name TEXT,
     UNIQUE (exam_id, student_id)
 );
+
+ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS student_name TEXT;
+ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS roll_number TEXT;
+ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS enrollment_number TEXT;
+ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS semester INTEGER;
+ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS division TEXT;
+ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS department_name TEXT;
