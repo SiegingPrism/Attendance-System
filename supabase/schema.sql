@@ -695,3 +695,77 @@ CREATE TABLE IF NOT EXISTS document_access_logs (
     reason TEXT,
     created_at TEXT NOT NULL
 );
+
+-- Phase 9.8: Academic Performance & Examination Results
+CREATE TABLE IF NOT EXISTS grading_scales (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    scale_type TEXT NOT NULL DEFAULT 'GPA_10' CHECK (scale_type IN ('GPA_10','GPA_4','PERCENTAGE')),
+    bands_json TEXT NOT NULL,
+    pass_percentage REAL NOT NULL DEFAULT 40.0,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exam_assessments (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+    subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    term_id TEXT,
+    internal_max REAL NOT NULL DEFAULT 0,
+    external_max REAL NOT NULL DEFAULT 100,
+    practical_max REAL NOT NULL DEFAULT 0,
+    pass_percentage REAL NOT NULL DEFAULT 40.0,
+    credits REAL NOT NULL DEFAULT 4.0,
+    created_at TEXT NOT NULL,
+    UNIQUE (institution_id, exam_id, subject_id)
+);
+
+CREATE TABLE IF NOT EXISTS exam_marks (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    assessment_id TEXT NOT NULL REFERENCES exam_assessments(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
+    internal_marks REAL NOT NULL DEFAULT 0,
+    external_marks REAL NOT NULL DEFAULT 0,
+    practical_marks REAL NOT NULL DEFAULT 0,
+    total_marks REAL NOT NULL,
+    max_marks REAL NOT NULL,
+    percentage REAL NOT NULL,
+    grade TEXT NOT NULL,
+    grade_point REAL NOT NULL,
+    is_pass INTEGER NOT NULL,
+    is_absent INTEGER NOT NULL DEFAULT 0,
+    is_supplementary INTEGER NOT NULL DEFAULT 0,
+    entered_by TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE (institution_id, assessment_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS exam_results_status (
+    exam_id TEXT PRIMARY KEY REFERENCES exams(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','APPROVED','PUBLISHED')),
+    approved_by TEXT,
+    approved_at TEXT,
+    published_by TEXT,
+    published_at TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS revaluation_requests (
+    id TEXT PRIMARY KEY,
+    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+    mark_id TEXT NOT NULL REFERENCES exam_marks(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
+    request_type TEXT NOT NULL CHECK (request_type IN ('REVALUATION','SUPPLEMENTARY')),
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED','COMPLETED')),
+    revised_total REAL,
+    admin_comment TEXT,
+    reviewed_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

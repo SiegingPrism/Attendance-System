@@ -48,6 +48,11 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.faculty_leave_requests,
   public.document_requirements,
   public.documents,
-  public.document_access_logs
+  public.document_access_logs,
+  public.grading_scales,
+  public.exam_assessments,
+  public.exam_marks,
+  public.exam_results_status,
+  public.revaluation_requests
 FROM PUBLIC, anon, authenticated;
 COMMIT;

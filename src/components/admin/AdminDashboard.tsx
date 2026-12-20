@@ -33,6 +33,7 @@ import { AttendancePolicyCard } from './AttendancePolicyCard';
 import { CohortAssignmentsCard } from './CohortAssignmentsCard';
 import { FacultyLeaveTab } from './FacultyLeaveTab';
 import { DocumentsTab } from './DocumentsTab';
+import { ResultsTab } from './ResultsTab';
 import { SyllabusTab } from './SyllabusTab';
 import { BatchesTab } from './BatchesTab';
 import { ExamEligibilityTab } from './ExamEligibilityTab';
@@ -50,7 +51,7 @@ export const AdminDashboard: React.FC = () => {
   const terms = getTerminology(currentInstitution?.institution_type);
   const can = (perm: string) => permissions.length === 0 || permissions.includes(perm);
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'BATCHES' | 'SYLLABUS' | 'EXAMS' | 'DOCUMENTS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'STUDENTS' | 'FACULTY' | 'CLASSES' | 'BATCHES' | 'SYLLABUS' | 'EXAMS' | 'RESULTS' | 'DOCUMENTS' | 'TERMS' | 'ROLES' | 'SETUP' | 'AUDIT' | 'SETTINGS'>('REPORTS');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportFacultyOpen, setIsImportFacultyOpen] = useState(false);
   const [isImportTimetableOpen, setIsImportTimetableOpen] = useState(false);
@@ -453,6 +454,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'BATCHES',  label: 'Batches & Labs',     Icon: Layers,          show: can('classes.view') },
             { id: 'SYLLABUS', label: 'Syllabus',           Icon: BookOpen,        show: can('classes.view') },
             { id: 'EXAMS',    label: 'Exams & Eligibility',Icon: ShieldAlert,     show: can('reports.view') },
+            { id: 'RESULTS',  label: 'Results',            Icon: GraduationCap,   show: can('reports.view') },
             { id: 'DOCUMENTS',label: 'Documents',          Icon: FileText,        show: can('students.manage') || can('faculty.manage') || can('settings.manage') },
             { id: 'TERMS',    label: `Academic ${terms.periodLabel.split(' ')[0]}s`, Icon: Calendar, show: can('terms.manage') },
             { id: 'ROLES',    label: 'Roles & Access',     Icon: ShieldAlert,     show: can('roles.manage') },
@@ -1441,6 +1443,8 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'SYLLABUS' && <SyllabusTab />}
 
         {activeTab === 'EXAMS' && <ExamEligibilityTab />}
+
+        {activeTab === 'RESULTS' && <ResultsTab />}
 
         {activeTab === 'DOCUMENTS' && <DocumentsTab />}
 
