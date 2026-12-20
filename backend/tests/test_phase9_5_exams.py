@@ -147,3 +147,23 @@ def test_phase9_5_exams_condonation_detention_and_batch_component(server):
     assert e3[s1["id"]]["display_pct"] == 90.0
     assert e3[s1["id"]]["decision"] == "SHORTAGE"
     assert "PRACTICAL" in (e3[s1["id"]]["reason"] or "")
+    # 0/1 practical -> need 4 more consecutive practicals to reach 80% (4/5 = 0.80)
+    assert e3[s1["id"]]["classes_needed"] == 4
+    assert e3[s1["id"]]["component_recovery"]["PRACTICAL"] == 4
+
+    # Phase 9.5.2 regression: department-scoped admin cannot freeze institution-wide exam
+    hod_res = ca.post("/api/faculty", json={"name": "HOD User", "email": "hod@exma.edu", "employee_id": "H-01", "department_id": dept, "designation": "HOD"}).json()
+    with transaction() as conn:
+        uid = conn.execute("SELECT id FROM users WHERE LOWER(email) = 'hod@exma.edu'").fetchone()[0]
+        conn.execute("UPDATE users SET role = 'ADMIN', must_change_password = 0 WHERE id = ?", (uid,))
+        conn.execute("UPDATE institution_memberships SET role = 'ADMIN', department_id = ? WHERE user_id = ?", (dept, uid))
+    hc = TestClient(app)
+    assert hc.post("/api/auth/login", json={"identifier": "hod@exma.edu", "password": hod_res["temp_password"], "role": "ADMIN", "institution_code": "EXMA"}).status_code == 200
+    assert hc.post(f"/api/exams/{exam3['id']}/freeze").status_code == 403
+
+    # Phase 9.5.2 regression: deleting s2 preserves their frozen eligibility snapshot on `exam`
+    assert ca.delete(f"/api/students/{s2['id']}").status_code == 200
+    post_del_rows = {r["student_id"]: r for r in ca.get(f"/api/exams/{exam['id']}/eligibility").json()["students"]}
+    assert s2["id"] in post_del_rows
+    assert post_del_rows[s2["id"]]["name"] == "Bob"
+    assert post_del_rows[s2["id"]]["decision"] == "DETAINED"

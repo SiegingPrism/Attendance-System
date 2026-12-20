@@ -548,7 +548,7 @@ CREATE TABLE IF NOT EXISTS eligibility_decisions (
     id TEXT PRIMARY KEY,
     institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
     exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
     conducted INTEGER NOT NULL,
     attended_credit REAL NOT NULL,
     raw_ratio REAL,
@@ -852,13 +852,15 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
 
     records_sql = _table_sql(conn, "records")
     cohort_sql = _table_sql(conn, "cohort_assignments")
+    elig_sql = _table_sql(conn, "eligibility_decisions")
 
     rebuild_users = bool(users_sql) and ("SUPER_ADMIN" not in users_sql or "UNIQUE (institution_id, email)" not in users_sql)
     rebuild_faculty = bool(faculty_sql) and ("UNIQUE (institution_id, employee_id)" not in faculty_sql or "UNIQUE (institution_id, user_id)" not in faculty_sql)
     rebuild_students = bool(students_sql) and ("UNIQUE (institution_id, enrollment_number)" not in students_sql or "UNIQUE (institution_id, user_id)" not in students_sql)
     rebuild_records = bool(records_sql) and ("HALF_DAY" not in records_sql)
     rebuild_cohorts = bool(cohort_sql) and ("UNIQUE (institution_id, semester, division, assignment_role)" in cohort_sql)
-    if not (rebuild_users or rebuild_faculty or rebuild_students or rebuild_records or rebuild_cohorts):
+    rebuild_elig = bool(elig_sql) and ("students(id) ON DELETE CASCADE" in elig_sql)
+    if not (rebuild_users or rebuild_faculty or rebuild_students or rebuild_records or rebuild_cohorts or rebuild_elig):
         return
 
     conn.execute("PRAGMA foreign_keys = OFF")
@@ -1007,6 +1009,41 @@ def _migrate_legacy_sqlite_tables(conn: sqlite3.Connection) -> None:
             """)
             conn.execute("DROP TABLE cohort_assignments")
             conn.execute("ALTER TABLE _new_cohort_assignments RENAME TO cohort_assignments")
+
+        if rebuild_elig:
+            conn.execute("DROP TABLE IF EXISTS _new_eligibility_decisions")
+            conn.execute("""
+                CREATE TABLE _new_eligibility_decisions (
+                    id TEXT PRIMARY KEY,
+                    institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+                    exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+                    student_id TEXT NOT NULL,
+                    conducted INTEGER NOT NULL,
+                    attended_credit REAL NOT NULL,
+                    raw_ratio REAL,
+                    display_pct REAL,
+                    classes_needed INTEGER NOT NULL DEFAULT 0,
+                    decision TEXT NOT NULL CHECK (decision IN ('ELIGIBLE','SHORTAGE','PENDING_REVIEW','CONDONED','DETAINED','NO_RECORDS')),
+                    reason TEXT,
+                    decided_by TEXT,
+                    decided_at TEXT,
+                    student_name TEXT,
+                    roll_number TEXT,
+                    enrollment_number TEXT,
+                    semester INTEGER,
+                    division TEXT,
+                    department_name TEXT,
+                    UNIQUE (exam_id, student_id)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO _new_eligibility_decisions
+                    (id, institution_id, exam_id, student_id, conducted, attended_credit, raw_ratio, display_pct, classes_needed, decision, reason, decided_by, decided_at, student_name, roll_number, enrollment_number, semester, division, department_name)
+                SELECT id, institution_id, exam_id, student_id, conducted, attended_credit, raw_ratio, display_pct, classes_needed, decision, reason, decided_by, decided_at, student_name, roll_number, enrollment_number, semester, division, department_name
+                FROM eligibility_decisions
+            """)
+            conn.execute("DROP TABLE eligibility_decisions")
+            conn.execute("ALTER TABLE _new_eligibility_decisions RENAME TO eligibility_decisions")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

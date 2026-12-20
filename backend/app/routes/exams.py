@@ -215,10 +215,15 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
         needed = _classes_needed(credit, conducted, threshold)
 
         failed_components: list[str] = []
+        component_recovery: dict[str, int] = {}
         if independent and sid in comp_stats:
             for ck, cb in comp_stats[sid].items():
                 if cb["conducted"] > 0 and (cb["credit"] / cb["conducted"]) + 1e-9 < comp_thresholds[ck]:
-                    failed_components.append(f"{ck} ({round((cb['credit'] / cb['conducted']) * 100, 1)}% < {round(comp_thresholds[ck] * 100)}%)")
+                    comp_need = _classes_needed(cb["credit"], cb["conducted"], comp_thresholds[ck])
+                    component_recovery[ck] = comp_need
+                    failed_components.append(f"{ck} ({round((cb['credit'] / cb['conducted']) * 100, 1)}% < {round(comp_thresholds[ck] * 100)}%, +{comp_need} needed)")
+        if component_recovery:
+            needed = max(needed, max(component_recovery.values()))
 
         dec_row = existing_decisions.get(sid)
         if dec_row and dec_row["decision"] in ("CONDONED", "DETAINED", "ELIGIBLE", "PENDING_REVIEW"):
@@ -253,6 +258,7 @@ def _compute_exam_eligibility(conn, exam: dict, institution_id: str) -> list[dic
             "raw_ratio": round(raw_ratio, 6) if raw_ratio is not None else None,
             "display_pct": display_pct,
             "classes_needed": needed,
+            "component_recovery": component_recovery,
             "decision": decision,
             "reason": reason,
             "frozen": False,
@@ -371,6 +377,8 @@ def set_eligibility_decision(exam_id: str, body: DecisionIn, actor: Actor = Depe
 def freeze_exam_eligibility(exam_id: str, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")
     require_permission(actor, "settings.manage")
+    if actor.department_id:
+        raise HTTPException(403, "Only institution-wide administrators can freeze exam eligibility snapshots.")
     with transaction() as conn:
         exam = row(conn.execute("SELECT * FROM exams WHERE id = ? AND institution_id = ?", (exam_id, actor.institution_id)).fetchone())
         if not exam:

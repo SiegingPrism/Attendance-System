@@ -589,7 +589,7 @@ CREATE TABLE IF NOT EXISTS eligibility_decisions (
     id TEXT PRIMARY KEY,
     institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
     exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    student_id TEXT NOT NULL,
     conducted INTEGER NOT NULL,
     attended_credit DOUBLE PRECISION NOT NULL,
     raw_ratio DOUBLE PRECISION,
@@ -614,3 +614,4 @@ ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS enrollment_number TEX
 ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS semester INTEGER;
 ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS division TEXT;
 ALTER TABLE eligibility_decisions ADD COLUMN IF NOT EXISTS department_name TEXT;
+ALTER TABLE eligibility_decisions DROP CONSTRAINT IF EXISTS eligibility_decisions_student_id_fkey;
