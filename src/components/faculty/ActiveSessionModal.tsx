@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { X, Clock, Power, QrCode, CheckCircle2, Users, Scan, MapPin, AlertCircle } from 'lucide-react';
 import { FaceAttendanceScannerModal } from './FaceAttendanceScannerModal';
 import { ReviewSessionModal } from './ReviewSessionModal';
+import { BatchScopeSelector, ComponentType } from './BatchScopeSelector';
 import { SessionQR } from '../../types';
 import { errorMessage } from '../../api/client';
 
@@ -38,6 +39,8 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
   const [qrError, setQrError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [selectedClassId, setSelectedClassId] = useState('');
+  const [batchId, setBatchId] = useState('');
+  const [componentType, setComponentType] = useState<ComponentType>('THEORY');
   const [topic, setTopic] = useState('');
   const [requireLocation, setRequireLocation] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -89,7 +92,11 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
     setStarting(true);
     setStartError(null);
     try {
-      let options: StartSessionOptions = { mode: 'QR' };
+      let options: StartSessionOptions = {
+        mode: 'QR',
+        batchId: batchId || null,
+        componentType,
+      };
       if (requireLocation) {
         const pos = await getPosition();
         options = { ...options, requireLocation: true, latitude: pos.coords.latitude, longitude: pos.coords.longitude };
@@ -117,7 +124,7 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
           </div>
           <div className="form-group">
             <label className="form-label">Class</label>
-            <select className="form-select form-select-sm" value={selectedClassId} onChange={(e) => setSelectedClassId(e.target.value)}>
+            <select className="form-select form-select-sm" value={selectedClassId} onChange={(e) => { setSelectedClassId(e.target.value); setBatchId(''); setComponentType('THEORY'); }}>
               <option value="">Choose a class…</option>
               {myClasses.map((c) => {
                 const s = subjects.find((sub) => sub.id === c.subject_id);
@@ -125,6 +132,17 @@ export const ActiveSessionModal: React.FC<ActiveSessionModalProps> = ({ isOpen, 
               })}
             </select>
           </div>
+          {selectedClassId && (
+            <BatchScopeSelector
+              classId={selectedClassId}
+              isOpen={isOpen}
+              batchId={batchId}
+              componentType={componentType}
+              onBatchChange={setBatchId}
+              onComponentChange={setComponentType}
+              compact
+            />
+          )}
           <div className="form-group">
             <label className="form-label">Topic covered today (optional)</label>
             <input

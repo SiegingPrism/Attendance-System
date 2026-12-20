@@ -15,6 +15,8 @@ import {
   Scan, Settings2, UserPlus, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { useAttendance } from '../../context/AttendanceContext';
+import { api } from '../../api/client';
+import { BatchScopeSelector, ComponentType } from './BatchScopeSelector';
 import { CollegeClass, FaceFrame, Student } from '../../types';
 import {
   DetectorKind,
@@ -93,6 +95,9 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
   const sessionStartInFlight = useRef(false);
 
   const [classId, setClassId] = useState<string>(targetClass?.id ?? '');
+  const [batchId, setBatchId] = useState<string>('');
+  const [componentType, setComponentType] = useState<ComponentType>('THEORY');
+  const [batchMemberIds, setBatchMemberIds] = useState<Set<string> | null>(null);
   const [modelState, setModelState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [modelError, setModelError] = useState<string | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -126,7 +131,37 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     return classes.filter((c) => c.faculty_id === currentFaculty?.id || assigned.has(c.id));
   }, [classes, currentFaculty, currentRole, substitutions]);
   const session = activeSession && activeSession.class_id === classId ? activeSession : null;
-  const roster = useMemo(() => (cls ? getClassEnrolledStudents(cls.id, session?.start_time.slice(0, 10)) : []), [cls, session, getClassEnrolledStudents]);
+  const activeBatchId = session?.batch_id || batchId;
+
+  useEffect(() => {
+    if (!isOpen || !activeBatchId) {
+      setBatchMemberIds(null);
+      return;
+    }
+    let cancelled = false;
+    setBatchMemberIds(null);
+    const day = (session?.start_time || new Date().toISOString()).slice(0, 10);
+    api<{ members: Array<{ student_id: string }> }>('GET', `/api/batches/${encodeURIComponent(activeBatchId)}/members?on_date=${day}`)
+      .then((res) => {
+        if (!cancelled) setBatchMemberIds(new Set(res.members.map((m) => m.student_id)));
+      })
+      .catch(() => {
+        if (!cancelled) setBatchMemberIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeBatchId, session?.start_time]);
+
+  const roster = useMemo(() => {
+    if (!cls) return [];
+    const base = getClassEnrolledStudents(cls.id, session?.start_time.slice(0, 10));
+    if (activeBatchId) {
+      if (!batchMemberIds) return [];
+      return base.filter((s) => batchMemberIds.has(s.id));
+    }
+    return base;
+  }, [cls, session, getClassEnrolledStudents, activeBatchId, batchMemberIds]);
   const otherSession = activeSession && activeSession.class_id !== classId ? activeSession : null;
 
   const presentIds = useMemo(() => {
@@ -472,7 +507,11 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
     setScanning(true);
     setBusy('Starting session…');
     try {
-      await startAttendanceSession(cls.id, 'Face recognition attendance', { mode: 'FACE' });
+      await startAttendanceSession(cls.id, 'Face recognition attendance', {
+        mode: 'FACE',
+        batchId: batchId || null,
+        componentType,
+      });
       setNotice(null);
     } catch (err) {
       setNotice(errorMessage(err));
@@ -480,7 +519,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
       sessionStartInFlight.current = false;
       setBusy(null);
     }
-  }, [cls, otherSession, startAttendanceSession]);
+  }, [cls, otherSession, startAttendanceSession, batchId, componentType]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -557,7 +596,7 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
               className="form-select form-select-sm"
               style={{ width: 'auto', maxWidth: 280 }}
               value={classId}
-              onChange={(e) => setClassId(e.target.value)}
+              onChange={(e) => { setClassId(e.target.value); setBatchId(''); setComponentType('THEORY'); }}
               disabled={!!session || !!busy}
               title={session ? 'End the session to switch class' : 'Class'}
             >
@@ -585,6 +624,18 @@ export const FaceAttendanceScannerModal: React.FC<FaceAttendanceScannerModalProp
             </button>
           </div>
         </div>
+
+        {!session && cls && (
+          <BatchScopeSelector
+            classId={cls.id}
+            isOpen={isOpen}
+            batchId={batchId}
+            componentType={componentType}
+            onBatchChange={setBatchId}
+            onComponentChange={setComponentType}
+            compact
+          />
+        )}
 
         {!session && (
           <div className="alert alert-warning" style={{ fontSize: '0.8125rem', marginBottom: '0.75rem' }}>

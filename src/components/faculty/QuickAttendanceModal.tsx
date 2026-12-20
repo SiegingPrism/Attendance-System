@@ -57,13 +57,21 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
       setBatchMemberIds(null);
       return;
     }
+    let cancelled = false;
     api<{ batches: Array<{ id: string; name: string; batch_type: string }> }>('GET', `/api/batches?class_id=${encodeURIComponent(activeClass.id)}`)
       .then((res) => {
-        setClassBatches(res.batches);
-        setSelectedBatchId('');
-        setBatchMemberIds(null);
+        if (!cancelled) {
+          setClassBatches(res.batches);
+          setSelectedBatchId('');
+          setBatchMemberIds(null);
+        }
       })
-      .catch(() => setClassBatches([]));
+      .catch(() => {
+        if (!cancelled) setClassBatches([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, activeClass?.id]);
 
   useEffect(() => {
@@ -440,7 +448,7 @@ export const QuickAttendanceModal: React.FC<QuickAttendanceModalProps> = ({
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="submit" className="btn btn-primary" disabled={saving || batchLoading || Boolean(batchError)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Check size={14} />
                 {saving ? 'Saving…' : 'Save Roll Call Attendance'}
               </button>
