@@ -79,10 +79,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
   const simConducted = Math.max(simPresent, baseConducted + calcBonusPresent + calcBonusMissed);
   const calcMetrics = calculateAttendanceMetrics(simPresent, simConducted, calcThreshold);
 
-  const toggleDropdown = (type: 'ANNOUNCEMENTS' | 'REQUESTS' | 'CALCULATOR') => {
-    setActiveDropdown((prev) => (prev === type ? 'NONE' : type));
-  };
-
   const closeDropdown = () => setActiveDropdown('NONE');
 
   return (
@@ -146,68 +142,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
             </div>
           </div>
 
-          {/* Workspace Switcher & Join Institution for multi-institution accounts */}
-          {memberships.length > 1 && currentInstitution && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-              <select
-                aria-label="Switch institution workspace"
-                value={currentInstitution.id}
-                onChange={(e) => void switchInstitution(e.target.value)}
-                style={{
-                  padding: '0.3rem 0.55rem',
-                  borderRadius: 6,
-                  border: '1px solid var(--border)',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  background: 'var(--bg-white)',
-                  color: 'var(--text-primary)',
-                  cursor: 'pointer',
-                }}
-              >
-                {memberships.map((m) => (
-                  <option key={m.institution_id} value={m.institution_id}>
-                    {m.institution_name} ({m.custom_role_name || m.role}){m.is_default ? ' ★' : ''}
-                  </option>
-                ))}
-              </select>
-              {(() => {
-                const activeMem = memberships.find((m) => m.institution_id === currentInstitution.id);
-                if (!activeMem || activeMem.is_default) {
-                  return (
-                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                      Default
-                    </span>
-                  );
-                }
-                return (
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '0.24rem 0.5rem', fontSize: '0.7rem' }}
-                    onClick={() => void setDefaultInstitution(currentInstitution.id)}
-                  >
-                    Set Default
-                  </button>
-                );
-              })()}
-            </div>
-          )}
-          {isAuthenticated && currentRole !== 'SUPER_ADMIN' && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ padding: '0.28rem 0.6rem', fontSize: '0.75rem' }}
-              onClick={() => {
-                setJoinError('');
-                setJoinSuccess('');
-                setInviteCodeInput('');
-                setIsJoinModalOpen(true);
-              }}
-            >
-              Join Institution
-            </button>
-          )}
-
           {/* Live session indicator (Faculty & Admin only — students shouldn't see faculty controls) */}
           {activeSession && currentRole !== 'STUDENT' && (
             <button
@@ -230,73 +164,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
             </button>
           )}
 
-          {/* Right side actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-            {isAuthenticated && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    closeDropdown();
-                    setIsPasswordModalOpen(true);
-                  }}
-                  title="Change password"
-                  aria-label="Change password"
-                >
-                  <KeyRound size={14} />
-                </button>
-                <button
-                  onClick={async () => {
-                    closeDropdown();
-                    await logout();
-                    if (onNavigate) onNavigate('LOGIN');
-                  }}
-                  className="btn btn-ghost btn-sm"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.35rem',
-                    fontSize: '0.78125rem',
-                    fontWeight: 600,
-                    color: '#dc2626',
-                    background: '#fef2f2',
-                    border: '1px solid #fecaca',
-                    padding: '0.3rem 0.65rem',
-                    borderRadius: 'var(--r-md)',
-                    cursor: 'pointer',
-                  }}
-                  title="Sign out"
-                >
-                  <LogOut size={13} color="#dc2626" />
-                  <span>Log Out</span>
-                </button>
-                <button
-                  type="button"
-                  className="nav-icon-btn"
-                  onClick={() => {
-                    closeDropdown();
-                    setIsMenuOpen(true);
-                  }}
-                  title="Open menu"
-                  aria-label="Open menu"
-                  aria-expanded={isMenuOpen}
-                >
-                  <Menu size={18} />
-                </button>
-              </div>
-            )}
-
-            {/* Attendance Goal Simulator - Available for Students, Faculty & Admin */}
+          {/* Right side: popovers (opened from menu) + Burger Menu */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', position: 'relative' }}>
+            {/* Attendance Goal Simulator popover (opened via Burger Menu) */}
             <div className="nav-icon-group">
-              <button
-                className={`nav-icon-btn${activeDropdown === 'CALCULATOR' ? ' active' : ''}`}
-                onClick={() => toggleDropdown('CALCULATOR')}
-                title="Attendance Goal Calculator"
-                aria-label="Attendance Goal Calculator"
-              >
-                <Calculator size={16} />
-              </button>
-
               {activeDropdown === 'CALCULATOR' && (
                 <div className="nav-popover" style={{ width: 360 }}>
                   <div className="nav-popover-header">
@@ -447,22 +318,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               )}
             </div>
 
-            {/* Icon: Correction / Dispute Requests */}
+            {/* Correction / Dispute Requests popover (opened via Burger Menu) */}
             <div className="nav-icon-group">
-              <button
-                className={`nav-icon-btn${activeDropdown === 'REQUESTS' ? ' active' : ''}`}
-                onClick={() => toggleDropdown('REQUESTS')}
-                title="Disputes & Correction Requests"
-                aria-label="Disputes & Correction Requests"
-              >
-                <HelpCircle size={16} />
-                {pendingRequestsCount > 0 && (
-                  <span className="nav-badge nav-badge-amber">
-                    {pendingRequestsCount}
-                  </span>
-                )}
-              </button>
-
               {activeDropdown === 'REQUESTS' && (
                 <div className="nav-popover">
                   <div className="nav-popover-header">
@@ -570,22 +427,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               )}
             </div>
 
-            {/* Icon: Announcements */}
+            {/* Announcements popover (opened via Burger Menu) */}
             <div className="nav-icon-group">
-              <button
-                className={`nav-icon-btn${activeDropdown === 'ANNOUNCEMENTS' ? ' active' : ''}`}
-                onClick={() => toggleDropdown('ANNOUNCEMENTS')}
-                title="Announcements"
-                aria-label="Announcements"
-              >
-                <Bell size={16} />
-                {announcements.length > 0 && (
-                  <span className="nav-badge">
-                    {announcements.length}
-                  </span>
-                )}
-              </button>
-
               {activeDropdown === 'ANNOUNCEMENTS' && (
                 <div className="nav-popover">
                   <div className="nav-popover-header">
@@ -643,18 +486,34 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               </div>
             </div>
 
-            {import.meta.env.DEV && currentRole === 'SUPER_ADMIN' && (
+            {isAuthenticated && (
               <button
-                className="btn-reset-demo"
-                onClick={async () => {
-                  if (!window.confirm('Erase ALL data (students, attendance, faces) and reload the demo data set? This cannot be undone.')) return;
-                  await resetToDefaultData();
-                  if (onNavigate) onNavigate('LOGIN');
+                type="button"
+                className="nav-icon-btn"
+                onClick={() => {
+                  closeDropdown();
+                  setIsMenuOpen(true);
                 }}
-                title="Erase everything and reload the demo data"
+                title="Open menu"
+                aria-label="Open menu"
+                aria-expanded={isMenuOpen}
+                style={{ position: 'relative' }}
               >
-                <RotateCcw size={12} />
-                Reset demo
+                <Menu size={18} />
+                {pendingRequestsCount > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      right: 4,
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: '#ef4444',
+                      border: '1.5px solid #fff',
+                    }}
+                  />
+                )}
               </button>
             )}
           </div>
