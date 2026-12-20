@@ -28,8 +28,13 @@ def test_phase9_9_guardian_verification_and_monthly_reports(server):
     assert ad.post("/api/auth/login", json={"identifier": "admin@mncl.edu", "password": "password-m-1", "role": "ADMIN", "institution_code": "MNCL"}).status_code == 200
 
     dept = ad.get("/api/state").json()["departments"][0]["id"]
-    s1 = ad.post("/api/students", json={"name": "Verified Stu", "email": "s1@mncl.edu", "roll_number": "1", "enrollment_number": "MNEN1", "department_id": dept, "semester": 1, "division": "A"}).json()["student"]
+    s1_res = ad.post("/api/students", json={"name": "Verified Stu", "email": "s1@mncl.edu", "roll_number": "1", "enrollment_number": "MNEN1", "department_id": dept, "semester": 1, "division": "A"}).json()
+    s1, s1_pw = s1_res["student"], s1_res["temp_password"]
     s2 = ad.post("/api/students", json={"name": "Unverified Stu", "email": "s2@mncl.edu", "roll_number": "2", "enrollment_number": "MNEN2", "department_id": dept, "semester": 1, "division": "A"}).json()["student"]
+
+    st1 = TestClient(app)
+    assert st1.post("/api/auth/login", json={"identifier": "s1@mncl.edu", "password": s1_pw, "role": "STUDENT", "institution_code": "MNCL"}).status_code == 200
+    st1.post("/api/auth/change-password", json={"current_password": s1_pw, "new_password": "new-s1-password"})
 
     # 1. Cannot use student's own email for guardian verification (400)
     assert ad.post("/api/monthly-reports/guardian-verifications", json={"student_id": s1["id"], "guardian_email": "s1@mncl.edu"}).status_code == 400
@@ -47,6 +52,16 @@ def test_phase9_9_guardian_verification_and_monthly_reports(server):
     m = re.search(r"verification code:\s+(\S+)", ntf_body)
     assert m, f"Token missing from email body: {ntf_body}"
     token = m.group(1)
+
+    # Phase 10 regression: GUARDIAN_VERIFY token MUST NOT appear in student's GET /api/state before OR after delivery
+    before_notifs = st1.get("/api/state").json()["notifications"]
+    assert all(n["channel"] not in ("GUARDIAN_VERIFY", "PARENT_COMMUNICATION", "MONTHLY_REPORT") for n in before_notifs)
+    assert all(token not in (n.get("body") or "") for n in before_notifs)
+    with patch("app.services.settings.smtp_host", "smtp.test.local"), patch("app.services.deliver_alert", return_value=("SENT", None)):
+        flush_queued_alerts()
+    after_notifs = st1.get("/api/state").json()["notifications"]
+    assert all(n["channel"] not in ("GUARDIAN_VERIFY", "PARENT_COMMUNICATION", "MONTHLY_REPORT") for n in after_notifs)
+    assert all(token not in (n.get("body") or "") for n in after_notifs)
 
     # Atomic single-use confirmation
     conf = TestClient(app).post("/api/monthly-reports/guardian-verifications/confirm", json={"token": token})

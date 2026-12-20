@@ -176,7 +176,8 @@ def get_state(actor: Actor = Depends(current_actor)):
                 c,
                 """SELECT id, subject, body, channel, created_at
                    FROM notifications
-                   WHERE student_id = ? AND channel != 'PARENT_COMMUNICATION'
+                   WHERE student_id = ?
+                     AND channel IN ('EARLY_WARNING', 'DOCUMENT_REMINDER', 'EMAIL', 'SMS', 'WHATSAPP', 'IN_APP')
                    ORDER BY created_at DESC LIMIT 10""",
                 (sid,),
             ),
