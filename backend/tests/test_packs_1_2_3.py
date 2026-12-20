@@ -180,3 +180,58 @@ def test_college_pack_od_chain_and_credits(server):
     assert stu.get("/api/college/credits-summary").status_code == 200
     assert sch.get("/api/college/credits-summary").status_code == 403
     assert sch.get("/api/college/od-requests").status_code == 403
+
+
+def test_shared_institution_join_code_for_student_and_faculty(server):
+    sa = _superadmin()
+    target = _create_inst(sa, "Common Join School", "CJS1", "SCHOOL", "admin@cjs1.edu", "pass-cjs1-1")
+    other = _create_inst(sa, "Other School", "OTH1", "SCHOOL", "admin@oth1.edu", "pass-oth1-1")
+
+    dept = other.get("/api/state").json()["departments"][0]["id"]
+    sr = other.post("/api/students", json={
+        "name": "Join Stu", "roll_number": "1", "enrollment_number": "OTHSTU1",
+        "department_id": dept, "semester": 6, "division": "A", "email": "jstu@oth1.edu",
+    })
+    assert sr.status_code == 200, sr.text
+    stu_pw = sr.json()["temp_password"]
+
+    fr = other.post("/api/faculty", json={
+        "name": "Join Fac", "employee_id": "OTHFAC1", "department_id": dept, "email": "jfac@oth1.edu",
+    })
+    assert fr.status_code == 200, fr.text
+    fac_pw = fr.json()["temp_password"]
+
+    stu = TestClient(app)
+    assert stu.post("/api/auth/login", json={"identifier": "OTHSTU1", "password": stu_pw, "role": "STUDENT", "institution_code": "OTH1"}).status_code == 200
+    assert stu.post("/api/auth/change-password", json={"current_password": stu_pw, "new_password": "StudentJoinPass1!"}).status_code == 200
+
+    fac = TestClient(app)
+    assert fac.post("/api/auth/login", json={"identifier": "OTHFAC1", "password": fac_pw, "role": "FACULTY", "institution_code": "OTH1"}).status_code == 200
+    assert fac.post("/api/auth/change-password", json={"current_password": fac_pw, "new_password": "FacultyJoinPass1!"}).status_code == 200
+
+    # Non-admins cannot generate join code
+    assert stu.post("/api/join-code").status_code == 403
+    assert fac.post("/api/join-code").status_code == 403
+
+    # Admin generates single shared join code
+    gen = target.post("/api/join-code")
+    assert gen.status_code == 200, gen.text
+    code = gen.json()["join_code"]["code"]
+    assert code.startswith("JOIN-")
+
+    # Both student and faculty join the same institution with their original roles preserved
+    js = stu.post("/api/auth/accept-invite", json={"code": code})
+    assert js.status_code == 200, js.text
+    s_mem = next(m for m in js.json()["memberships"] if m["institution_id"] == js.json()["joined_institution_id"])
+    assert s_mem["role"] == "STUDENT"
+
+    jf = fac.post("/api/auth/accept-invite", json={"code": code})
+    assert jf.status_code == 200, jf.text
+    f_mem = next(m for m in jf.json()["memberships"] if m["institution_id"] == jf.json()["joined_institution_id"])
+    assert f_mem["role"] == "FACULTY"
+
+    cur = target.get("/api/join-code")
+    assert cur.status_code == 200
+    assert cur.json()["join_code"]["code"] == code
+    assert cur.json()["join_code"]["uses_count"] == 2
+

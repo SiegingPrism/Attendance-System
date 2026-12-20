@@ -273,6 +273,44 @@ def add_member_by_email(body: AddMemberIn, actor: Actor = Depends(current_actor)
     return {"ok": True, "user_id": user["id"], "role": role_to_assign}
 
 
+@router.get("/join-code")
+def get_institution_join_code(actor: Actor = Depends(current_actor)):
+    """Return the active shared join code (JOIN-...) for this institution, if one exists."""
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    with transaction(write=False) as conn:
+        inv = row(conn.execute(
+            """SELECT id, code, expires_at, max_uses, uses_count, created_at
+               FROM institution_invites
+               WHERE institution_id = ? AND code LIKE 'JOIN-%' AND expires_at > ?
+               ORDER BY created_at DESC LIMIT 1""",
+            (actor.institution_id, now_iso()),
+        ).fetchone())
+    return {"join_code": inv}
+
+
+@router.post("/join-code")
+def generate_institution_join_code(actor: Actor = Depends(current_actor)):
+    """Generate (or rotate) a single shared join code usable by all students and faculty of this institution."""
+    require_roles(actor, "ADMIN", "SUPER_ADMIN")
+    code = f"JOIN-{secrets.token_hex(3).upper()}"
+    expires_at = (datetime.now() + timedelta(days=365)).isoformat(timespec="seconds")
+    inv_id = new_id("inv")
+    with transaction() as conn:
+        conn.execute(
+            "DELETE FROM institution_invites WHERE institution_id = ? AND code LIKE 'JOIN-%'",
+            (actor.institution_id,),
+        )
+        conn.execute(
+            """INSERT INTO institution_invites
+               (id, institution_id, code, role, custom_role_id, expires_at, max_uses, uses_count, created_by, created_at)
+               VALUES (?,?,?, 'STUDENT', NULL, ?, 100000, 0, ?, ?)""",
+            (inv_id, actor.institution_id, code, expires_at, actor.user["id"], now_iso()),
+        )
+        log_audit(conn, actor, "JOIN_CODE_GENERATED", reason=code, institution_id=actor.institution_id)
+        created = row(conn.execute("SELECT id, code, expires_at, max_uses, uses_count, created_at FROM institution_invites WHERE id = ?", (inv_id,)).fetchone())
+    return {"join_code": created}
+
+
 @router.post("/invites")
 def create_invite(body: CreateInviteIn, actor: Actor = Depends(current_actor)):
     require_roles(actor, "ADMIN", "SUPER_ADMIN")

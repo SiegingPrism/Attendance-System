@@ -245,6 +245,10 @@ def accept_invite(body: AcceptInviteIn, actor: Actor = Depends(current_actor)):
             raise HTTPException(403, "This institution is currently suspended.")
         if inv["uses_count"] >= inv["max_uses"]:
             raise HTTPException(409, "This invitation code has reached its maximum uses.")
+        # Shared institution join codes (JOIN-...) preserve the user's existing role (never escalate to ADMIN).
+        assigned_role = inv["role"]
+        if inv["code"].upper().startswith("JOIN-"):
+            assigned_role = actor.user["role"] if actor.user["role"] in ("STUDENT", "FACULTY") else "STUDENT"
         existing = conn.execute(
             "SELECT id FROM institution_memberships WHERE user_id = ? AND institution_id = ?",
             (actor.user["id"], inv["institution_id"]),
@@ -252,29 +256,29 @@ def accept_invite(body: AcceptInviteIn, actor: Actor = Depends(current_actor)):
         if existing:
             conn.execute(
                 "UPDATE institution_memberships SET role = ?, custom_role_id = ?, status = 'ACTIVE' WHERE id = ?",
-                (inv["role"], inv.get("custom_role_id"), existing["id"]),
+                (assigned_role, inv.get("custom_role_id"), existing["id"]),
             )
         else:
             conn.execute(
                 """INSERT INTO institution_memberships
                    (id, user_id, institution_id, role, custom_role_id, is_default, status, created_at)
                    VALUES (?,?,?,?,?,0,'ACTIVE',?)""",
-                (new_id("mem"), actor.user["id"], inv["institution_id"], inv["role"], inv.get("custom_role_id"), now_iso()),
+                (new_id("mem"), actor.user["id"], inv["institution_id"], assigned_role, inv.get("custom_role_id"), now_iso()),
             )
         conn.execute("UPDATE institution_invites SET uses_count = uses_count + 1 WHERE id = ?", (inv["id"],))
-        if inv["role"] == "FACULTY" and not conn.execute(
+        if assigned_role == "FACULTY" and not conn.execute(
             "SELECT 1 FROM faculty WHERE user_id = ? AND institution_id = ?",
             (actor.user["id"], inv["institution_id"]),
         ).fetchone():
             n = conn.execute("SELECT COUNT(*) FROM faculty WHERE institution_id = ?", (inv["institution_id"],)).fetchone()[0] + 101
-            while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? AND institution_id = ?", (f"EMP-{n}", inv["institution_id"])).fetchone():
+            while conn.execute("SELECT 1 FROM faculty WHERE employee_id = ? AND institution_id = ?", (f"MEM-EMP-{n}", inv["institution_id"])).fetchone():
                 n += 1
             conn.execute(
                 """INSERT INTO faculty (id, user_id, name, email, department_id, employee_id, designation, avatar, institution_id)
                    VALUES (?,?,?,?,?,?,?,NULL,?)""",
-                (new_id("fac"), actor.user["id"], actor.user["name"], actor.user["email"], "dept-general", f"EMP-{n}", "Visiting Faculty", inv["institution_id"]),
+                (new_id("fac"), actor.user["id"], actor.user["name"], actor.user["email"], "dept-general", f"MEM-EMP-{n}", "Visiting Faculty", inv["institution_id"]),
             )
-        elif inv["role"] == "STUDENT" and not conn.execute(
+        elif assigned_role == "STUDENT" and not conn.execute(
             "SELECT 1 FROM students WHERE user_id = ? AND institution_id = ?",
             (actor.user["id"], inv["institution_id"]),
         ).fetchone():

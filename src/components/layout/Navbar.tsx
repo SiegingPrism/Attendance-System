@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAttendance } from '../../context/AttendanceContext';
 import {
   QrCode, RotateCcw, Radio,
-  Bell, HelpCircle, Calculator, X, Plus, Clock, CheckCircle2, Users, Check, LogOut, KeyRound, Menu, Building2,
+  Bell, HelpCircle, Calculator, X, Plus, Clock, CheckCircle2, Users, Check, LogOut, KeyRound, Menu, Building2, Copy, RefreshCw,
 } from 'lucide-react';
+import { api } from '../../api/client';
+import { getInstitutionFeatures } from '../../utils/institutionFeatures';
 import { ChangePasswordModal } from '../common/ChangePasswordModal';
 import { CorrectionRequestModal } from '../student/CorrectionRequestModal';
 import { Badge } from '../common/Badge';
@@ -46,6 +48,40 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [joinCodeInfo, setJoinCodeInfo] = useState<{ code: string; expires_at: string; uses_count: number } | null>(null);
+  const [joinCodeBusy, setJoinCodeBusy] = useState(false);
+  const [joinCodeCopied, setJoinCodeCopied] = useState(false);
+  const features = getInstitutionFeatures(currentInstitution?.institution_type);
+
+  useEffect(() => {
+    if (isMenuOpen && currentRole === 'ADMIN') {
+      api<{ join_code: { code: string; expires_at: string; uses_count: number } | null }>('GET', '/api/join-code')
+        .then((res) => setJoinCodeInfo(res.join_code))
+        .catch(() => setJoinCodeInfo(null));
+    }
+  }, [isMenuOpen, currentRole, currentInstitution?.id]);
+
+  const handleGenerateJoinCode = async () => {
+    setJoinCodeBusy(true);
+    setJoinCodeCopied(false);
+    try {
+      const res = await api<{ join_code: { code: string; expires_at: string; uses_count: number } }>('POST', '/api/join-code');
+      setJoinCodeInfo(res.join_code);
+    } finally {
+      setJoinCodeBusy(false);
+    }
+  };
+
+  const handleCopyJoinCode = async () => {
+    if (!joinCodeInfo?.code) return;
+    try {
+      await navigator.clipboard.writeText(joinCodeInfo.code);
+      setJoinCodeCopied(true);
+      window.setTimeout(() => setJoinCodeCopied(false), 2000);
+    } catch {
+      window.prompt('Copy this Institution Join Code:', joinCodeInfo.code);
+    }
+  };
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState('');
@@ -697,50 +733,97 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLiveSession, currentRoute,
               </div>
             )}
 
-            {/* Menu Items */}
+            {/* Admin-only: Shared Institution Join Code Generator */}
+            {currentRole === 'ADMIN' && (
+              <div style={{ padding: '0.85rem', borderRadius: 'var(--r-md)', background: 'var(--blue-50)', border: '1px solid var(--blue-200)', display: 'grid', gap: '0.55rem' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--blue-900)', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Building2 size={13} color="var(--blue-600)" /> Institution Join Code
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--gray-600)', lineHeight: 1.4 }}>
+                  Share one code with all {features.isSchool ? 'teachers' : 'faculty'} and students to join {currentInstitution?.name || 'this institution'}.
+                </div>
+                {joinCodeInfo ? (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', padding: '0.45rem 0.65rem', borderRadius: 8, background: '#fff', border: '1px solid var(--blue-200)' }}>
+                      <code style={{ fontWeight: 800, fontSize: '0.95rem', letterSpacing: '0.06em', color: 'var(--blue-800)' }}>
+                        {joinCodeInfo.code}
+                      </code>
+                      <button type="button" className="btn btn-xs btn-secondary" onClick={() => void handleCopyJoinCode()}>
+                        {joinCodeCopied ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
+                      </button>
+                    </div>
+                    <div style={{ fontSize: '0.68rem', color: 'var(--gray-500)' }}>
+                      Used {joinCodeInfo.uses_count} time(s) · Valid until {joinCodeInfo.expires_at.slice(0, 10)}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--gray-500)' }}>No active join code yet.</div>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={joinCodeBusy}
+                  onClick={() => void handleGenerateJoinCode()}
+                  style={{ width: '100%', justifyContent: 'center', gap: '0.4rem' }}
+                >
+                  <RefreshCw size={13} />
+                  {joinCodeBusy ? 'Generating…' : joinCodeInfo ? 'Regenerate Join Code' : 'Generate Join Code'}
+                </button>
+              </div>
+            )}
+
+            {/* Role-customized Menu Items */}
             <div style={{ display: 'grid', gap: '0.35rem' }}>
               <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.2rem' }}>
-                Quick Actions
+                {currentRole === 'ADMIN' ? 'Admin Actions' : currentRole === 'FACULTY' ? (features.isSchool ? 'Teacher Actions' : 'Faculty Actions') : currentRole === 'STUDENT' ? 'Student Actions' : 'Account'}
               </div>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  setActiveDropdown('ANNOUNCEMENTS');
-                }}
-              >
-                <Bell size={15} /> Announcements
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  setActiveDropdown('REQUESTS');
-                }}
-              >
-                <HelpCircle size={15} /> Requests
-                {pendingRequestsCount > 0 && (
-                  <span style={{ marginLeft: 'auto', fontSize: '0.7rem', fontWeight: 700, padding: '0.05rem 0.45rem', borderRadius: 999, background: 'var(--red-500)', color: '#fff' }}>
-                    {pendingRequestsCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  setActiveDropdown('CALCULATOR');
-                }}
-              >
-                <Calculator size={15} /> Attendance Calculator
-              </button>
-              {isAuthenticated && currentRole !== 'SUPER_ADMIN' && (
+              {currentRole !== 'SUPER_ADMIN' && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      setActiveDropdown('ANNOUNCEMENTS');
+                    }}
+                  >
+                    <Bell size={15} /> Announcements
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      setActiveDropdown('REQUESTS');
+                    }}
+                  >
+                    <HelpCircle size={15} /> {currentRole === 'STUDENT' ? 'My Requests' : 'Pending Requests'}
+                    {pendingRequestsCount > 0 && (
+                      <span style={{ marginLeft: 'auto', fontSize: '0.7rem', fontWeight: 700, padding: '0.05rem 0.45rem', borderRadius: 999, background: 'var(--red-500)', color: '#fff' }}>
+                        {pendingRequestsCount}
+                      </span>
+                    )}
+                  </button>
+                </>
+              )}
+              {/* Attendance Calculator: College Students only */}
+              {currentRole === 'STUDENT' && features.showBunkCalculator && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ justifyContent: 'flex-start', gap: '0.6rem' }}
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    setActiveDropdown('CALCULATOR');
+                  }}
+                >
+                  <Calculator size={15} /> Attendance Calculator
+                </button>
+              )}
+              {/* Join Institution: Students & Faculty only */}
+              {isAuthenticated && (currentRole === 'STUDENT' || currentRole === 'FACULTY') && (
                 <button
                   type="button"
                   className="btn btn-secondary"
